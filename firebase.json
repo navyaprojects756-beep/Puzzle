@@ -1,0 +1,31 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "puzzle-league-cheritech",
+          "appId": "1:408677214833:android:1c1dfb273cd926ca4f49d0",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "puzzle-league-cheritech",
+          "configurations": {
+            "android": "1:408677214833:android:1c1dfb273cd926ca4f49d0",
+            "ios": "1:408677214833:ios:f777bf69b8f09dc14f49d0"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "functions": {
+    "source": "functions"
+  }
+}

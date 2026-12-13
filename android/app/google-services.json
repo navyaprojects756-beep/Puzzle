@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "408677214833",
+    "project_id": "puzzle-league-cheritech",
+    "storage_bucket": "puzzle-league-cheritech.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:408677214833:android:1c1dfb273cd926ca4f49d0",
+        "android_client_info": {
+          "package_name": "com.cheritech.puzzleleague"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA27vGxT_dt_nDrBiCpWyDkKZSUB_dCKNY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

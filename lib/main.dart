@@ -1,0 +1,1797 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+// Flutter's current stable SDK reports a transitional deprecation notice for
+// Material widgets; Material remains the supported app UI library here.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:image_picker/image_picker.dart';
+
+import 'firebase_options.dart';
+import 'league_service.dart';
+import 'puzzle_library_service.dart';
+
+const _liveBannerAdUnitId = 'ca-app-pub-1576323496454556/9247133655';
+const _liveInterstitialAdUnitId = 'ca-app-pub-1576323496454556/9070592577';
+const _testBannerAdUnitId = 'ca-app-pub-3940256099942544/9214589741';
+const _testInterstitialAdUnitId = 'ca-app-pub-3940256099942544/1033173712';
+
+// Live units are enabled for the requested emulator testing. Do not click live ads.
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await MobileAds.instance.initialize();
+  await AdService.initializeDeviceAdMode();
+  AdService.loadInterstitial();
+  runApp(const PuzzleLeagueApp());
+}
+
+class AdService {
+  static InterstitialAd? _interstitial;
+  static bool _isEmulator = true;
+
+  static String get bannerAdUnitId =>
+      _isEmulator ? _testBannerAdUnitId : _liveBannerAdUnitId;
+  static String get interstitialAdUnitId =>
+      _isEmulator ? _testInterstitialAdUnitId : _liveInterstitialAdUnitId;
+
+  static Future<void> initializeDeviceAdMode() async {
+    try {
+      _isEmulator =
+          await const MethodChannel('com.cheritech.puzzleleague/device')
+                  .invokeMethod<bool>('isEmulator') ??
+              true;
+    } catch (_) {
+      // Fail safe to test ads if device detection is unavailable.
+      _isEmulator = true;
+    }
+  }
+
+  static void loadInterstitial() {
+    InterstitialAd.load(
+      adUnitId: interstitialAdUnitId,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (ad) => _interstitial = ad,
+        onAdFailedToLoad: (_) => _interstitial = null,
+      ),
+    );
+  }
+
+  static void showInterstitial() {
+    final ad = _interstitial;
+    _interstitial = null;
+    if (ad == null) {
+      loadInterstitial();
+      return;
+    }
+    ad.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (ad) {
+        ad.dispose();
+        loadInterstitial();
+      },
+      onAdFailedToShowFullScreenContent: (ad, _) {
+        ad.dispose();
+        loadInterstitial();
+      },
+    );
+    ad.show();
+  }
+}
+
+class PuzzleLeagueApp extends StatelessWidget {
+  const PuzzleLeagueApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Puzzle League',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8b5cf6)),
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xfffff7ff),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          centerTitle: false,
+        ),
+        cardTheme: CardThemeData(
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(24))),
+        ),
+        inputDecorationTheme: const InputDecorationTheme(
+          filled: true,
+          fillColor: Color(0xffffffff),
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(18)),
+              borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(18)),
+              borderSide: BorderSide.none),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(18)),
+              borderSide: BorderSide(width: 2, color: Color(0xff8b5cf6))),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(54),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          ),
+        ),
+      ),
+      home: const AppHomePage(),
+    );
+  }
+}
+
+class AppHomePage extends StatefulWidget {
+  const AppHomePage({super.key});
+
+  @override
+  State<AppHomePage> createState() => _AppHomePageState();
+}
+
+class _AppHomePageState extends State<AppHomePage> {
+  String? _sessionUsername;
+
+  Future<void> _openMode(Widget page) async {
+    String? username = _sessionUsername;
+    if (username == null) {
+      try {
+        username = await LeagueService.instance.currentUsername().timeout(
+              const Duration(seconds: 6),
+              onTimeout: () => null,
+            );
+      } catch (error) {
+        // A missing Firebase profile must not block the first-run name prompt.
+        // Solo mode can continue locally even when the league backend is not
+        // configured or temporarily unavailable; League mode will still
+        // validate the name when it creates or joins a league.
+        username = null;
+      }
+    }
+    if (!mounted) return;
+    if (username == null) {
+      final controller = TextEditingController();
+      final chosen = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Choose your username'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: 10,
+            textCapitalization: TextCapitalization.none,
+            decoration: const InputDecoration(
+              labelText: 'Username',
+              hintText: '5–10 letters or numbers',
+              helperText: 'This name is shown to other players.',
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () async {
+                final value = controller.text.trim();
+                if (!RegExp(r'^[A-Za-z0-9]{5,10}$').hasMatch(value)) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Use 5–10 letters or numbers.')));
+                  return;
+                }
+                try {
+                  await LeagueService.instance.saveUsername(value).timeout(
+                        const Duration(seconds: 8),
+                      );
+                  _sessionUsername = value;
+                  if (dialogContext.mounted)
+                    Navigator.pop(dialogContext, value);
+                } catch (error) {
+                  if (dialogContext.mounted) {
+                    if (page is PuzzleHomePage) {
+                      _sessionUsername = value;
+                      Navigator.pop(dialogContext, value);
+                    } else {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('$error')));
+                    }
+                  }
+                }
+              },
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (chosen == null || !mounted) return;
+    }
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Puzzle League')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Theme.of(context).colorScheme.primary,
+                    Theme.of(context).colorScheme.tertiary
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(30),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x33000000),
+                      blurRadius: 20,
+                      offset: Offset(0, 10))
+                ],
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: Colors.white.withAlpha(45),
+                    child: Icon(Icons.extension_rounded,
+                        size: 34,
+                        color: Theme.of(context).colorScheme.onPrimary),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Puzzle League',
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.onPrimary,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text('Slide. Solve. Celebrate.',
+                            style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onPrimary
+                                    .withAlpha(220),
+                                fontSize: 15)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 28),
+            Text('Choose your game',
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text('Play at your own pace or compete with friends.',
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 18),
+            _ModeCard(
+              icon: Icons.person_outline,
+              title: 'Solo Play',
+              description: 'Use a personal image and solve privately.',
+              onTap: () => _openMode(const PuzzleHomePage()),
+            ),
+            const SizedBox(height: 14),
+            _ModeCard(
+              icon: Icons.groups_outlined,
+              title: 'League Competition',
+              description: 'Create or join a shared puzzle competition.',
+              onTap: () => _openMode(const LeagueSetupPage()),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class _ModeCard extends StatelessWidget {
+  const _ModeCard(
+      {required this.icon,
+      required this.title,
+      required this.description,
+      required this.onTap});
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(24),
+      onTap: onTap,
+      child: Ink(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+              colors: [scheme.primaryContainer, scheme.tertiaryContainer]),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x25000000), blurRadius: 16, offset: Offset(0, 8))
+          ],
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+                radius: 28,
+                backgroundColor: scheme.primary,
+                foregroundColor: scheme.onPrimary,
+                child: Icon(icon, size: 30)),
+            const SizedBox(width: 16),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 5),
+                  Text(description)
+                ])),
+            Icon(Icons.arrow_forward_ios_rounded, color: scheme.primary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BannerAdArea extends StatefulWidget {
+  const _BannerAdArea();
+
+  @override
+  State<_BannerAdArea> createState() => _BannerAdAreaState();
+}
+
+class _BannerAdAreaState extends State<_BannerAdArea> {
+  BannerAd? _banner;
+
+  @override
+  void initState() {
+    super.initState();
+    final banner = BannerAd(
+      adUnitId: AdService.bannerAdUnitId,
+      size: AdSize.banner,
+      request: const AdRequest(),
+      listener: BannerAdListener(
+        onAdLoaded: (ad) {
+          if (mounted) setState(() => _banner = ad as BannerAd);
+        },
+        onAdFailedToLoad: (ad, _) => ad.dispose(),
+      ),
+    );
+    banner.load();
+  }
+
+  @override
+  void dispose() {
+    _banner?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 52,
+      alignment: Alignment.center,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: _banner == null
+          ? const Text('Loading ad...')
+          : AdWidget(ad: _banner!),
+    );
+  }
+}
+
+class LeagueSetupPage extends StatefulWidget {
+  const LeagueSetupPage({super.key});
+
+  @override
+  State<LeagueSetupPage> createState() => _LeagueSetupPageState();
+}
+
+class _LeagueSetupPageState extends State<LeagueSetupPage> {
+  bool _creating = true;
+  static const _size = 3;
+  static const _schedule = 'Standard: completion points';
+  final _codeController = TextEditingController();
+  bool _busy = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  void _openLobby(LeagueInfo info) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LeagueLobbyPage(league: info),
+      ),
+    );
+  }
+
+  Future<void> _createLeague() async {
+    setState(() {
+      _busy = true;
+      _errorMessage = null;
+    });
+    try {
+      final league = await LeagueService.instance
+          .createLeague(gridSize: _size, pointsSchedule: _schedule);
+      if (mounted) _openLobby(league);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not create league: $error');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not create league: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _joinLeague() async {
+    final code = _codeController.text.trim();
+    if (code.length != 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter a six-digit league code.')));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _errorMessage = null;
+    });
+    try {
+      final league = await LeagueService.instance.joinLeague(code);
+      if (mounted) _openLobby(league);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not join league: $error');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not join league: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('League Competition')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text('Make some noise!',
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 5),
+            Text('Create a room or jump into a friend’s league.',
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 18),
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(
+                    value: true,
+                    label: Text('Create league'),
+                    icon: Icon(Icons.add)),
+                ButtonSegment(
+                    value: false,
+                    label: Text('Join league'),
+                    icon: Icon(Icons.login)),
+              ],
+              selected: {_creating},
+              onSelectionChanged: (value) =>
+                  setState(() => _creating = value.first),
+            ),
+            const SizedBox(height: 24),
+            if (_creating) ...[
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [
+                    Theme.of(context).colorScheme.primaryContainer,
+                    Theme.of(context).colorScheme.secondaryContainer
+                  ]),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Color(0x22000000),
+                        blurRadius: 14,
+                        offset: Offset(0, 7))
+                  ],
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.extension, size: 42),
+                    SizedBox(width: 14),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text('Classic 3 x 3',
+                              style: TextStyle(
+                                  fontSize: 20, fontWeight: FontWeight.bold)),
+                          SizedBox(height: 4),
+                          Text('Complete the puzzle and earn 10 points.')
+                        ]))
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: _busy ? null : _createLeague,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.add_circle_outline),
+                label: Text(_busy ? 'Creating league...' : 'Create league'),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(_errorMessage!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ] else ...[
+              TextField(
+                controller: _codeController,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                    labelText: 'Six-digit league code',
+                    border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _busy ? null : _joinLeague,
+                icon: const Icon(Icons.login),
+                label: Text(_busy ? 'Joining league...' : 'Join league'),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(_errorMessage!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ],
+          ],
+        ),
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class LeagueLobbyPage extends StatefulWidget {
+  const LeagueLobbyPage({super.key, required this.league});
+
+  final LeagueInfo league;
+
+  @override
+  State<LeagueLobbyPage> createState() => _LeagueLobbyPageState();
+}
+
+class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
+  bool _starting = false;
+  bool _navigatedToGame = false;
+
+  Future<void> _start() async {
+    setState(() => _starting = true);
+    try {
+      await LeagueService.instance.startLeague(widget.league);
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Competition start scheduled.')));
+    } catch (error) {
+      if (mounted) {
+        setState(() => _starting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not start league: $error')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('League lobby')),
+      body: SafeArea(
+        child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: LeagueService.instance.league(widget.league.id),
+          builder: (context, leagueSnapshot) {
+            final status = leagueSnapshot.data?.data()?['status'] as String?;
+            if (status == 'starting') {
+              final scheduled =
+                  leagueSnapshot.data?.data()?['scheduledStartAt'];
+              final startAt = scheduled is Timestamp
+                  ? scheduled.toDate()
+                  : DateTime.now().add(const Duration(seconds: 5));
+              if (!_navigatedToGame) {
+                _navigatedToGame = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => LeagueCountdownPage(
+                            league: widget.league, startAt: startAt)),
+                  );
+                });
+              }
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.flag_circle,
+                          size: 72, color: Colors.deepPurple),
+                      const SizedBox(height: 16),
+                      Text('Competition starting',
+                          style: Theme.of(context).textTheme.headlineSmall),
+                      const SizedBox(height: 8),
+                      const Text(
+                          'The server has locked the league. Loading the shared puzzle...'),
+                      const SizedBox(height: 20),
+                      const CircularProgressIndicator(),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [
+                      Theme.of(context).colorScheme.primary,
+                      Theme.of(context).colorScheme.tertiary
+                    ]),
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Color(0x33000000),
+                          blurRadius: 18,
+                          offset: Offset(0, 8))
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(Icons.celebration_rounded,
+                          size: 34,
+                          color: Theme.of(context).colorScheme.onPrimary),
+                      const SizedBox(height: 6),
+                      Text('Invite your crew',
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.onPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text('Share this league code',
+                          style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimary
+                                  .withAlpha(210))),
+                      const SizedBox(height: 4),
+                      Text(widget.league.code,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.onPrimary,
+                              fontSize: 40,
+                              letterSpacing: 8,
+                              fontWeight: FontWeight.w900)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ListTile(
+                    leading: const Icon(Icons.grid_3x3),
+                    title: const Text('Puzzle size'),
+                    trailing: Text(
+                        '${widget.league.gridSize} x ${widget.league.gridSize}')),
+                ListTile(
+                    leading: const Icon(Icons.stars_outlined),
+                    title: const Text('Points schedule'),
+                    subtitle: Text(widget.league.pointsSchedule)),
+                const Divider(),
+                StreamBuilder<List<LeaguePlayer>>(
+                  stream: LeagueService.instance.players(widget.league.id),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError)
+                      return Text('Could not load players: ${snapshot.error}');
+                    if (!snapshot.hasData)
+                      return const Center(child: CircularProgressIndicator());
+                    final players = snapshot.data!;
+                    return Column(
+                      children: [
+                        for (final player in players)
+                          ListTile(
+                            leading: const Icon(Icons.person),
+                            title: Text(player.name),
+                            trailing: Text(player.ready ? 'Ready' : 'Joined'),
+                          ),
+                        if (players.length == 1)
+                          const ListTile(
+                              leading: Icon(Icons.hourglass_empty),
+                              title: Text('Waiting for other players')),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: widget.league.isHost && !_starting ? _start : null,
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(_starting
+                      ? 'Starting competition...'
+                      : 'Start competition'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class LeagueCountdownPage extends StatefulWidget {
+  const LeagueCountdownPage(
+      {super.key, required this.league, required this.startAt});
+
+  final LeagueInfo league;
+  final DateTime startAt;
+
+  @override
+  State<LeagueCountdownPage> createState() => _LeagueCountdownPageState();
+}
+
+class _LeagueCountdownPageState extends State<LeagueCountdownPage> {
+  Timer? _timer;
+  int _seconds = 0;
+  late DateTime _clientStartAt;
+  String? _preloadedImageUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    // Start downloading the shared league image during the countdown so the
+    // board can render immediately when the match begins.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_preloadPuzzleImage());
+    });
+    final maximumWait = DateTime.now().add(const Duration(seconds: 5));
+    _clientStartAt =
+        widget.startAt.isBefore(maximumWait) ? widget.startAt : maximumWait;
+    _tick();
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _tick());
+  }
+
+  Future<void> _preloadPuzzleImage() async {
+    final storagePath = widget.league.storagePath;
+    if (storagePath == null || storagePath.isEmpty || !mounted) return;
+    try {
+      final url = await PuzzleLibraryService.instance.downloadUrlFor(storagePath);
+      if (url != null && mounted) {
+        _preloadedImageUrl = url;
+        await precacheImage(NetworkImage(url), context);
+      }
+    } catch (_) {
+      // The game page will use its normal fallback if preloading fails.
+    }
+  }
+
+  void _tick() {
+    final remaining = _clientStartAt.difference(DateTime.now()).inMilliseconds;
+    if (remaining <= 0) {
+      _timer?.cancel();
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+              builder: (_) => LeagueGamePage(
+                  league: widget.league, preloadedImageUrl: _preloadedImageUrl)),
+        );
+      }
+      return;
+    }
+    if (mounted) setState(() => _seconds = (remaining / 1000).ceil());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Get ready')),
+      body: Center(
+        child: Container(
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 42),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: [
+              Theme.of(context).colorScheme.primary,
+              Theme.of(context).colorScheme.tertiary
+            ]),
+            borderRadius: BorderRadius.circular(34),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x44000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 12))
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.rocket_launch_rounded,
+                  size: 58, color: Theme.of(context).colorScheme.onPrimary),
+              const SizedBox(height: 14),
+              Text('Get ready!',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onPrimary,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text('Everyone starts together',
+                  style: TextStyle(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onPrimary
+                          .withAlpha(220))),
+              const SizedBox(height: 18),
+              Text('$_seconds',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onPrimary,
+                      fontSize: 86,
+                      height: .95,
+                      fontWeight: FontWeight.w900)),
+              const SizedBox(height: 12),
+              Text(
+                  '${widget.league.gridSize} × ${widget.league.gridSize} puzzle',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class LeagueGamePage extends StatefulWidget {
+  const LeagueGamePage(
+      {super.key, required this.league, this.preloadedImageUrl});
+
+  final LeagueInfo league;
+  final String? preloadedImageUrl;
+
+  @override
+  State<LeagueGamePage> createState() => _LeagueGamePageState();
+}
+
+class _LeagueGamePageState extends State<LeagueGamePage> {
+  final _random = Random();
+  Timer? _timer;
+  StreamSubscription<List<LeagueResult>>? _resultSubscription;
+  late List<int> _tiles;
+  int _moves = 0;
+  int _seconds = 0;
+  bool _complete = false;
+  String? _puzzleImageUrl;
+  bool _puzzleImageFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.preloadedImageUrl != null) {
+      _puzzleImageUrl = widget.preloadedImageUrl;
+    } else {
+      _loadPublishedPuzzleImage();
+    }
+    _resultSubscription =
+        LeagueService.instance.results(widget.league.id).listen((results) {
+      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
+      final anotherPlayerFinished =
+          results.any((result) => result.id != currentUserId);
+      if (!anotherPlayerFinished || _complete || !mounted) return;
+      _timer?.cancel();
+      _resultSubscription?.cancel();
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+            builder: (_) => LeagueLeaderboardPage(league: widget.league)),
+      );
+    });
+    final total = widget.league.gridSize * widget.league.gridSize;
+    _tiles = List<int>.generate(
+        total, (index) => index == total - 1 ? 0 : index + 1);
+    var blank = total - 1;
+    for (var i = 0; i < total * 80; i++) {
+      final row = blank ~/ widget.league.gridSize;
+      final col = blank % widget.league.gridSize;
+      final choices = <int>[
+        if (row > 0) blank - widget.league.gridSize,
+        if (row < widget.league.gridSize - 1) blank + widget.league.gridSize,
+        if (col > 0) blank - 1,
+        if (col < widget.league.gridSize - 1) blank + 1,
+      ];
+      final next = choices[_random.nextInt(choices.length)];
+      _tiles[blank] = _tiles[next];
+      _tiles[next] = 0;
+      blank = next;
+    }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && !_complete) setState(() => _seconds++);
+    });
+  }
+
+  Future<void> _loadPublishedPuzzleImage() async {
+    try {
+      final url = await PuzzleLibraryService.instance
+          .downloadUrlFor(widget.league.storagePath);
+      if (mounted && url != null) setState(() => _puzzleImageUrl = url);
+    } catch (_) {
+      if (mounted) setState(() => _puzzleImageFailed = true);
+    }
+  }
+
+  List<int> _neighbors(int index) {
+    final row = index ~/ widget.league.gridSize;
+    final col = index % widget.league.gridSize;
+    return <int>[
+      if (row > 0) index - widget.league.gridSize,
+      if (row < widget.league.gridSize - 1) index + widget.league.gridSize,
+      if (col > 0) index - 1,
+      if (col < widget.league.gridSize - 1) index + 1,
+    ];
+  }
+
+  void _move(int index) {
+    if (_complete) return;
+    final blank = _tiles.indexOf(0);
+    if (!_neighbors(blank).contains(index)) return;
+    setState(() {
+      _tiles[blank] = _tiles[index];
+      _tiles[index] = 0;
+      _moves++;
+      _complete = _tiles.asMap().entries.every((entry) =>
+          entry.value == (entry.key == _tiles.length - 1 ? 0 : entry.key + 1));
+      if (_complete) {
+        _timer?.cancel();
+        _submitResult();
+        Future<void>.delayed(
+            const Duration(milliseconds: 700), AdService.showInterstitial);
+      }
+    });
+  }
+
+  void _forceCompleteForDevelopment() {
+    if (kReleaseMode || _complete) return;
+    setState(() {
+      _moves = max(_moves, 1);
+      _complete = true;
+      _timer?.cancel();
+    });
+    _submitResult();
+    Future<void>.delayed(
+        const Duration(milliseconds: 700), AdService.showInterstitial);
+  }
+
+  void _reshuffle() {
+    if (_complete) return;
+    final total = widget.league.gridSize * widget.league.gridSize;
+    final reshuffled = List<int>.generate(
+        total, (index) => index == total - 1 ? 0 : index + 1);
+    var blank = total - 1;
+    for (var i = 0; i < total * 80; i++) {
+      final row = blank ~/ widget.league.gridSize;
+      final col = blank % widget.league.gridSize;
+      final choices = <int>[
+        if (row > 0) blank - widget.league.gridSize,
+        if (row < widget.league.gridSize - 1) blank + widget.league.gridSize,
+        if (col > 0) blank - 1,
+        if (col < widget.league.gridSize - 1) blank + 1,
+      ];
+      final next = choices[_random.nextInt(choices.length)];
+      reshuffled[blank] = reshuffled[next];
+      reshuffled[next] = 0;
+      blank = next;
+    }
+    setState(() => _tiles = reshuffled);
+  }
+
+  void _showPuzzleImage() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: InteractiveViewer(
+          child: _puzzleImageUrl == null
+              ? Image.asset('assets/demo_puzzle.jpg', fit: BoxFit.contain)
+              : Image.network(_puzzleImageUrl!, fit: BoxFit.contain),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitResult() async {
+    try {
+      await LeagueService.instance.submitLeagueResult(
+        league: widget.league,
+        timeMs: _seconds * 1000,
+        moves: _moves,
+      );
+    } catch (_) {
+      // The result screen remains available if the connection is interrupted.
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _resultSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('League puzzle')),
+      body: SafeArea(
+        child: _complete
+            ? _result()
+            : Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                            child: _GameStat(
+                                label: 'TIME',
+                                value: '${_seconds}s',
+                                icon: Icons.timer_outlined)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: _GameStat(
+                                label: 'MOVES',
+                                value: '$_moves',
+                                icon: Icons.touch_app_outlined)),
+                      ],
+                    ),
+                  ),
+                  Expanded(child: _board()),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TextButton.icon(
+                          onPressed: _showPuzzleImage,
+                          icon: const Icon(Icons.visibility_outlined),
+                          label: const Text('View image')),
+                      TextButton.icon(
+                          onPressed: _reshuffle,
+                          icon: const Icon(Icons.shuffle),
+                          label: const Text('Reshuffle')),
+                    ],
+                  ),
+                  if (!kReleaseMode)
+                    TextButton.icon(
+                      onPressed: _forceCompleteForDevelopment,
+                      icon: const Icon(Icons.bug_report_outlined),
+                      label: const Text('Force complete (development)'),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+
+  Widget _result() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.emoji_events, size: 72, color: Colors.amber),
+          const SizedBox(height: 12),
+          const Text('Completed!',
+              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+          Text('Time $_seconds s    Moves $_moves'),
+          const SizedBox(height: 16),
+          const Text('Your result was submitted to the league.'),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => LeagueLeaderboardPage(league: widget.league)),
+            ),
+            icon: const Icon(Icons.leaderboard),
+            label: const Text('View live leaderboard'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _board() {
+    final size = widget.league.gridSize;
+    if (widget.league.storagePath != null &&
+        _puzzleImageUrl == null &&
+        !_puzzleImageFailed) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x22000000), blurRadius: 18, offset: Offset(0, 8))
+        ],
+      ),
+      child: GridView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate:
+            SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: size),
+        itemCount: _tiles.length,
+        itemBuilder: (context, index) {
+          final tile = _tiles[index];
+          if (tile == 0) return const SizedBox.shrink();
+          final tileRow = (tile - 1) ~/ size;
+          final tileCol = (tile - 1) % size;
+          return InkWell(
+            onTap: () => _move(index),
+            child: Container(
+              margin: const EdgeInsets.all(2),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(6)),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final board = constraints.maxWidth * size;
+                  final cell = constraints.maxWidth;
+                  return ClipRect(
+                    child: SizedBox(
+                      width: cell,
+                      height: cell,
+                      child: OverflowBox(
+                        alignment: Alignment.topLeft,
+                        maxWidth: board,
+                        maxHeight: board,
+                        child: Transform.translate(
+                          offset: Offset(-tileCol * cell, -tileRow * cell),
+                          child: _puzzleImageUrl == null
+                              ? Image.asset('assets/demo_puzzle.jpg',
+                                  width: board,
+                                  height: board,
+                                  fit: BoxFit.cover)
+                              : Image.network(
+                                  _puzzleImageUrl!,
+                                  width: board,
+                                  height: board,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Image.asset(
+                                      'assets/demo_puzzle.jpg',
+                                      width: board,
+                                      height: board,
+                                      fit: BoxFit.cover),
+                                ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class LeagueLeaderboardPage extends StatelessWidget {
+  const LeagueLeaderboardPage({super.key, required this.league});
+
+  final LeagueInfo league;
+
+  String _time(int milliseconds) {
+    final seconds = milliseconds ~/ 1000;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Competition dashboard')),
+      body: StreamBuilder<List<LeaguePlayer>>(
+        stream: LeagueService.instance.players(league.id),
+        builder: (context, playersSnapshot) {
+          if (playersSnapshot.hasError)
+            return Center(
+                child: Text(
+                    'Could not load participants: ${playersSnapshot.error}'));
+          return StreamBuilder<List<LeagueResult>>(
+            stream: LeagueService.instance.results(league.id),
+            builder: (context, resultsSnapshot) {
+              if (!resultsSnapshot.hasData || !playersSnapshot.hasData)
+                return const Center(child: CircularProgressIndicator());
+              final players = playersSnapshot.data!;
+              final results = resultsSnapshot.data!;
+              final resultById = {
+                for (final result in results) result.id: result
+              };
+              final orderedPlayers = [...players]..sort((a, b) {
+                  final ar = resultById[a.id];
+                  final br = resultById[b.id];
+                  if (ar == null && br == null) return a.name.compareTo(b.name);
+                  if (ar == null) return 1;
+                  if (br == null) return -1;
+                  return ar.timeMs == br.timeMs
+                      ? ar.moves.compareTo(br.moves)
+                      : ar.timeMs.compareTo(br.timeMs);
+                });
+              final completedCount = results.length;
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                          colors: [scheme.primary, scheme.tertiary]),
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x33000000),
+                            blurRadius: 18,
+                            offset: Offset(0, 8))
+                      ],
+                    ),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('$completedCount of ${players.length} completed',
+                              style: TextStyle(
+                                  color: scheme.onPrimary, fontSize: 16)),
+                          const SizedBox(height: 6),
+                          Text('Leaderboard',
+                              style: TextStyle(
+                                  color: scheme.onPrimary,
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text('Fastest time wins • moves break ties',
+                              style: TextStyle(
+                                  color: scheme.onPrimary.withAlpha(220))),
+                        ]),
+                  ),
+                  const SizedBox(height: 18),
+                  ...orderedPlayers.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final player = entry.value;
+                    final result = resultById[player.id];
+                    final rank = result == null
+                        ? null
+                        : results.indexWhere((item) => item.id == result.id) +
+                            1;
+                    final medalColor = index == 0
+                        ? Colors.amber
+                        : index == 1
+                            ? Colors.blueGrey
+                            : index == 2
+                                ? Colors.deepOrange
+                                : scheme.primaryContainer;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(20)),
+                      child: Row(children: [
+                        CircleAvatar(
+                            backgroundColor: medalColor,
+                            child: Text(rank?.toString() ?? '–',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold))),
+                        const SizedBox(width: 12),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              Text(player.name,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16)),
+                              const SizedBox(height: 4),
+                              Text(result == null
+                                  ? 'Playing / waiting'
+                                  : '${_time(result.timeMs)}  •  ${result.moves} moves')
+                            ])),
+                        result == null
+                            ? const Icon(Icons.hourglass_empty)
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                    Text('+${result.points}',
+                                        style: TextStyle(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.bold)),
+                                    const Text('points')
+                                  ]),
+                      ]),
+                    );
+                  }),
+                ],
+              );
+            },
+          );
+        },
+      ),
+      bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class _GameStat extends StatelessWidget {
+  const _GameStat(
+      {required this.label, required this.value, required this.icon});
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x18000000), blurRadius: 10, offset: Offset(0, 4))
+        ],
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: scheme.primary),
+          const SizedBox(width: 8),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label,
+                style: TextStyle(
+                    fontSize: 10,
+                    letterSpacing: 1.2,
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700)),
+            Text(value,
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+class PuzzleHomePage extends StatefulWidget {
+  const PuzzleHomePage({super.key});
+
+  @override
+  State<PuzzleHomePage> createState() => _PuzzleHomePageState();
+}
+
+class _PuzzleHomePageState extends State<PuzzleHomePage> {
+  final _picker = ImagePicker();
+  final _random = Random();
+  XFile? _image;
+  Uint8List? _imageBytes;
+  static const _size = 3;
+  List<int> _tiles = <int>[];
+  int _moves = 0;
+  int _seconds = 0;
+  Timer? _timer;
+  bool _playing = false;
+  bool _complete = false;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _selectImage() async {
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _image = picked;
+      _imageBytes = bytes;
+    });
+  }
+
+  void _showOriginalPreview() {
+    if (_imageBytes == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        child: InteractiveViewer(
+          child: Image.memory(_imageBytes!, fit: BoxFit.contain),
+        ),
+      ),
+    );
+  }
+
+  void _startGame() {
+    if (_imageBytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Choose an image before starting the puzzle.')),
+      );
+      return;
+    }
+    _timer?.cancel();
+    final total = _size * _size;
+    _tiles = List<int>.generate(
+      total,
+      (index) => index == total - 1 ? 0 : index + 1,
+    );
+    var blank = total - 1;
+    for (var i = 0; i < total * 80; i++) {
+      final neighbors = _neighbors(blank);
+      final next = neighbors[_random.nextInt(neighbors.length)];
+      _tiles[blank] = _tiles[next];
+      _tiles[next] = 0;
+      blank = next;
+    }
+    if (_isSolved()) return _startGame();
+    setState(() {
+      _moves = 0;
+      _seconds = 0;
+      _playing = true;
+      _complete = false;
+    });
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _seconds++);
+    });
+  }
+
+  List<int> _neighbors(int index) {
+    final row = index ~/ _size;
+    final col = index % _size;
+    return <int>[
+      if (row > 0) index - _size,
+      if (row < _size - 1) index + _size,
+      if (col > 0) index - 1,
+      if (col < _size - 1) index + 1,
+    ];
+  }
+
+  void _move(int index) {
+    if (!_playing || _complete) return;
+    final blank = _tiles.indexOf(0);
+    if (!_neighbors(blank).contains(index)) return;
+    setState(() {
+      _tiles[blank] = _tiles[index];
+      _tiles[index] = 0;
+      _moves++;
+      _complete = _isSolved();
+      if (_complete) {
+        _playing = false;
+        _timer?.cancel();
+        Future<void>.delayed(
+            const Duration(milliseconds: 700), AdService.showInterstitial);
+      }
+    });
+  }
+
+  void _forceCompleteForDevelopment() {
+    if (kReleaseMode || !_playing || _complete) return;
+    setState(() {
+      _moves = max(_moves, 1);
+      _complete = true;
+      _playing = false;
+      _timer?.cancel();
+    });
+    Future<void>.delayed(
+        const Duration(milliseconds: 700), AdService.showInterstitial);
+  }
+
+  void _reshuffle() {
+    if (!_playing || _complete) return;
+    final total = _size * _size;
+    final reshuffled = List<int>.generate(
+        total, (index) => index == total - 1 ? 0 : index + 1);
+    var blank = total - 1;
+    for (var i = 0; i < total * 80; i++) {
+      final neighbors = _neighbors(blank);
+      final next = neighbors[_random.nextInt(neighbors.length)];
+      reshuffled[blank] = reshuffled[next];
+      reshuffled[next] = 0;
+      blank = next;
+    }
+    setState(() => _tiles = reshuffled);
+  }
+
+  bool _isSolved() => _tiles.asMap().entries.every(
+        (entry) =>
+            entry.value == (entry.key == _tiles.length - 1 ? 0 : entry.key + 1),
+      );
+
+  String _formatTime() {
+    final minutes = (_seconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (_seconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Puzzle League')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(child: _buildContent()),
+            const _BannerAdArea(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    if (_complete) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.emoji_events, size: 72, color: Colors.amber),
+            const SizedBox(height: 12),
+            const Text('Puzzle complete!',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+            Text('Time: ${_formatTime()}   Moves: $_moves'),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _startGame,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Play again'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text('Solo Play', style: Theme.of(context).textTheme.headlineMedium),
+        const SizedBox(height: 4),
+        Text('Build a puzzle from a personal image and solve it privately.',
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 18),
+        Card(
+          elevation: 0,
+          color: Theme.of(context).colorScheme.primaryContainer.withAlpha(130),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 12),
+                const Expanded(
+                    child: Text('Your image stays on this device.',
+                        style: TextStyle(fontWeight: FontWeight.w600))),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        OutlinedButton.icon(
+            onPressed: _selectImage,
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(_image == null ? 'Choose image' : 'Change image')),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              borderRadius: BorderRadius.circular(16)),
+          child: const Row(children: [
+            Icon(Icons.grid_3x3),
+            SizedBox(width: 10),
+            Text('Classic 3 x 3 puzzle',
+                style: TextStyle(fontWeight: FontWeight.bold))
+          ]),
+        ),
+        const SizedBox(height: 20),
+        if (_playing) _buildBoard() else _buildPreview(),
+        if (!_playing && _imageBytes != null) ...[
+          const SizedBox(height: 8),
+          Center(
+              child: TextButton.icon(
+                  onPressed: _showOriginalPreview,
+                  icon: const Icon(Icons.visibility_outlined),
+                  label: const Text('View original image'))),
+        ],
+        const SizedBox(height: 16),
+        if (_playing)
+          Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  Text('Time ${_formatTime()}'),
+                  Text('Moves $_moves')
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton.icon(
+                      onPressed: _showOriginalPreview,
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('View image')),
+                  TextButton.icon(
+                      onPressed: _reshuffle,
+                      icon: const Icon(Icons.shuffle),
+                      label: const Text('Reshuffle')),
+                ],
+              ),
+              if (!kReleaseMode)
+                TextButton.icon(
+                  onPressed: _forceCompleteForDevelopment,
+                  icon: const Icon(Icons.bug_report_outlined),
+                  label: const Text('Force complete (development)'),
+                ),
+            ],
+          ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _startGame,
+          icon: const Icon(Icons.play_arrow),
+          label: Text(_playing ? 'Restart puzzle' : 'Start puzzle'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreview() {
+    return AspectRatio(
+      aspectRatio: 1,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: _imageBytes == null
+            ? const Center(
+                child: Text('Choose an image to begin',
+                    textAlign: TextAlign.center))
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.memory(
+                  _imageBytes!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const Center(child: Text('Unable to display this image')),
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildBoard() {
+    return AspectRatio(
+      aspectRatio: 1,
+      child: GridView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate:
+            SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: _size),
+        itemCount: _tiles.length,
+        itemBuilder: (context, index) {
+          final tile = _tiles[index];
+          if (tile == 0) return const SizedBox.shrink();
+          final tileRow = (tile - 1) ~/ _size;
+          final tileCol = (tile - 1) % _size;
+          return InkWell(
+            onTap: () => _move(index),
+            child: Container(
+              margin: const EdgeInsets.all(2),
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  color: Colors.deepPurple),
+              child: _image == null
+                  ? Center(
+                      child: Text('$tile',
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 20)))
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final board = constraints.maxWidth * _size;
+                        final cell = constraints.maxWidth;
+                        return ClipRect(
+                          child: SizedBox(
+                            width: cell,
+                            height: cell,
+                            child: OverflowBox(
+                              alignment: Alignment.topLeft,
+                              maxWidth: board,
+                              maxHeight: board,
+                              child: Transform.translate(
+                                offset:
+                                    Offset(-tileCol * cell, -tileRow * cell),
+                                child: Image.memory(_imageBytes!,
+                                    width: board,
+                                    height: board,
+                                    fit: BoxFit.cover),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

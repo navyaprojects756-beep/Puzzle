@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /leagues/{leagueId} {
+      allow read: if request.auth != null;
+        // League creation, joining, and starting are server-controlled callable functions.
+        allow create, update, delete: if false;
+
+      match /players/{userId} {
+        allow read: if request.auth != null;
+          allow create, update, delete: if false;
+      }
+    }
+
+    match /games/{gameId} {
+      allow read: if request.auth != null;
+        allow create, update, delete: if false;
+
+      match /results/{userId} {
+        allow read: if request.auth != null;
+          allow create, update, delete: if false;
+      }
+    }
+
+      match /pointsAccounts/{userId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow write: if false;
+      }
+
+      match /pointsLedger/{entryId} {
+        allow read: if request.auth != null
+          && resource.data.userId == request.auth.uid;
+        allow write: if false;
+      }
+
+      match /puzzleLibrary/{puzzleId} {
+        allow read: if request.auth != null && resource.data.isPublished == true;
+        allow write: if false;
+      }
+
+      match /adminUsers/{userId} {
+        allow read, write: if false;
+      }
+
+    match /users/{userId} {
+      allow read, write: if false;
+    }
+
+    match /usernames/{username} {
+      allow read, write: if false;
+    }
+  }
+}
