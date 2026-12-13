@@ -65,21 +65,24 @@ class AdService {
     );
   }
 
-  static void showInterstitial() {
+  static void showInterstitial({VoidCallback? onComplete}) {
     final ad = _interstitial;
     _interstitial = null;
     if (ad == null) {
       loadInterstitial();
+      onComplete?.call();
       return;
     }
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
         loadInterstitial();
+        onComplete?.call();
       },
       onAdFailedToShowFullScreenContent: (ad, _) {
         ad.dispose();
         loadInterstitial();
+        onComplete?.call();
       },
     );
     ad.show();
@@ -562,7 +565,7 @@ class LeagueSetupPage extends StatefulWidget {
 
 class _LeagueSetupPageState extends State<LeagueSetupPage> {
   bool _creating = true;
-  static const _size = 3;
+  int _size = 3;
   static const _schedule = 'Standard: completion points';
   final _codeController = TextEditingController();
   bool _busy = false;
@@ -583,6 +586,25 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
     );
   }
 
+  void _showSetupError(String title, Object error) {
+    final message = error.toString().replaceFirst('Exception: ', '');
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.error_outline_rounded,
+            color: Color(0xffd72cf2), size: 36),
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _createLeague() async {
     setState(() {
       _busy = true;
@@ -594,9 +616,7 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
       if (mounted) _openLobby(league);
     } catch (error) {
       if (mounted) {
-        setState(() => _errorMessage = 'Could not create league: $error');
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not create league: $error')));
+        _showSetupError('Could not create league', error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -619,9 +639,7 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
       if (mounted) _openLobby(league);
     } catch (error) {
       if (mounted) {
-        setState(() => _errorMessage = 'Could not join league: $error');
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not join league: $error')));
+        _showSetupError('Could not join league', error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -636,12 +654,42 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Text('Make some noise!',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 5),
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xff5b2ee6), Color(0xffd72cf2)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x332d125f), blurRadius: 18, offset: Offset(0, 8))
+                ],
+              ),
+              child: const Row(
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: Color(0x44ffffff),
+                    child: Icon(Icons.groups_rounded, color: Colors.white, size: 32),
+                  ),
+                  SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Make some noise!', style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w900)),
+                        SizedBox(height: 5),
+                        Text('Create a room or join a friendâ€™s league.', style: TextStyle(color: Colors.white70)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            const SizedBox(height: 0),
             Text('Create a room or jump into a friend’s league.',
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -658,18 +706,50 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
                     icon: Icon(Icons.login)),
               ],
               selected: {_creating},
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith((states) =>
+                    states.contains(WidgetState.selected)
+                        ? const Color(0xffe4d8ff)
+                        : Colors.white.withAlpha(150)),
+                foregroundColor:
+                    const WidgetStatePropertyAll(Color(0xff32135e)),
+              ),
               onSelectionChanged: (value) =>
                   setState(() => _creating = value.first),
             ),
             const SizedBox(height: 24),
+            const Text('Choose puzzle size',
+                style: TextStyle(
+                    color: Color(0xff32135e),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 2, label: Text('2 × 2'), icon: Icon(Icons.grid_4x4)),
+                ButtonSegment(value: 3, label: Text('3 × 3'), icon: Icon(Icons.grid_3x3)),
+              ],
+              selected: {_size},
+              onSelectionChanged: (value) => setState(() => _size = value.first),
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith((states) =>
+                    states.contains(WidgetState.selected)
+                        ? const Color(0xffffd86f)
+                        : Colors.white.withAlpha(150)),
+                foregroundColor:
+                    const WidgetStatePropertyAll(Color(0xff32135e)),
+              ),
+            ),
+            const SizedBox(height: 18),
             if (_creating) ...[
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [
-                    Theme.of(context).colorScheme.primaryContainer,
-                    Theme.of(context).colorScheme.secondaryContainer
-                  ]),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xffffd86f), Color(0xffff6bb5)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: const [
                     BoxShadow(
@@ -678,15 +758,20 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
                         offset: Offset(0, 7))
                   ],
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.extension, size: 42),
+                    CircleAvatar(
+                      radius: 24,
+                      backgroundColor: Color(0x66ffffff),
+                      child: Icon(Icons.extension,
+                          size: 31, color: Color(0xff4b176d)),
+                    ),
                     SizedBox(width: 14),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          Text('Classic 3 x 3',
+                          Text('Classic $_size x $_size',
                               style: TextStyle(
                                   fontSize: 20, fontWeight: FontWeight.bold)),
                           SizedBox(height: 4),
@@ -698,6 +783,12 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
               const SizedBox(height: 20),
               FilledButton.icon(
                 onPressed: _busy ? null : _createLeague,
+                style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xff5f3b95),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18))),
                 icon: _busy
                     ? const SizedBox(
                         width: 18,
@@ -706,13 +797,21 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
                     : const Icon(Icons.add_circle_outline),
                 label: Text(_busy ? 'Creating league...' : 'Create league'),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
-                Text(_errorMessage!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
             ] else ...[
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                      colors: [Color(0xffd8f7ff), Color(0xffe6d5ff)]),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: const Text('Enter your friend’s code and join the fun!',
+                    style: TextStyle(
+                        color: Color(0xff32135e),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16)),
+              ),
+              const SizedBox(height: 16),
               TextField(
                 controller: _codeController,
                 keyboardType: TextInputType.number,
@@ -724,15 +823,15 @@ class _LeagueSetupPageState extends State<LeagueSetupPage> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: _busy ? null : _joinLeague,
+                style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xffd82cf0),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18))),
                 icon: const Icon(Icons.login),
                 label: Text(_busy ? 'Joining league...' : 'Join league'),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 12),
-                Text(_errorMessage!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
             ],
           ],
         ),
@@ -793,7 +892,7 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                   Navigator.pushReplacement(
                     context,
                     MaterialPageRoute(
-                        builder: (_) => LeagueCountdownPage(
+                        builder: (_) => LeagueGamePage(
                             league: widget.league, startAt: startAt)),
                   );
                 });
@@ -993,55 +1092,88 @@ class _LeagueCountdownPageState extends State<LeagueCountdownPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Get ready')),
-      body: Center(
-        child: Container(
-          margin: const EdgeInsets.all(24),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 42),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [
-              Theme.of(context).colorScheme.primary,
-              Theme.of(context).colorScheme.tertiary
-            ]),
-            borderRadius: BorderRadius.circular(34),
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x44000000),
-                  blurRadius: 24,
-                  offset: Offset(0, 12))
-            ],
-          ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.rocket_launch_rounded,
-                  size: 58, color: Theme.of(context).colorScheme.onPrimary),
-              const SizedBox(height: 14),
-              Text('Get ready!',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onPrimary,
-                      fontSize: 28,
-                      fontWeight: FontWeight.w900)),
-              const SizedBox(height: 4),
-              Text('Everyone starts together',
-                  style: TextStyle(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onPrimary
-                          .withAlpha(220))),
+              Container(
+                height: 190,
+                width: double.infinity,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Color(0x332c0a66),
+                        blurRadius: 18,
+                        offset: Offset(0, 9))
+                  ],
+                ),
+                child: _preloadedImageUrl == null
+                    ? const ColoredBox(color: Color(0xffe9dcf6))
+                    : Image.network(
+                        _preloadedImageUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            const ColoredBox(color: Color(0xffe9dcf6)),
+                      ),
+              ),
               const SizedBox(height: 18),
-              Text('$_seconds',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onPrimary,
-                      fontSize: 86,
-                      height: .95,
-                      fontWeight: FontWeight.w900)),
-              const SizedBox(height: 12),
-              Text(
-                  '${widget.league.gridSize} × ${widget.league.gridSize} puzzle',
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onPrimary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700)),
+              Container(
+                margin: const EdgeInsets.all(24),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 42),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [
+                    Theme.of(context).colorScheme.primary,
+                    Theme.of(context).colorScheme.tertiary
+                  ]),
+                  borderRadius: BorderRadius.circular(34),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Color(0x44000000),
+                        blurRadius: 24,
+                        offset: Offset(0, 12))
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.rocket_launch_rounded,
+                        size: 58,
+                        color: Theme.of(context).colorScheme.onPrimary),
+                    const SizedBox(height: 14),
+                    Text('Get ready!',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.onPrimary,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 4),
+                    Text('Everyone starts together',
+                        style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onPrimary
+                                .withAlpha(220))),
+                    const SizedBox(height: 18),
+                    Text('$_seconds',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.onPrimary,
+                            fontSize: 86,
+                            height: .95,
+                            fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 12),
+                    Text(
+                        '${widget.league.gridSize} × ${widget.league.gridSize} puzzle',
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.onPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -1053,9 +1185,10 @@ class _LeagueCountdownPageState extends State<LeagueCountdownPage> {
 
 class LeagueGamePage extends StatefulWidget {
   const LeagueGamePage(
-      {super.key, required this.league, this.preloadedImageUrl});
+      {super.key, required this.league, this.startAt, this.preloadedImageUrl});
 
   final LeagueInfo league;
+  final DateTime? startAt;
   final String? preloadedImageUrl;
 
   @override
@@ -1065,11 +1198,18 @@ class LeagueGamePage extends StatefulWidget {
 class _LeagueGamePageState extends State<LeagueGamePage> {
   final _random = Random();
   Timer? _timer;
+  Timer? _countdownTimer;
   StreamSubscription<List<LeagueResult>>? _resultSubscription;
   late List<int> _tiles;
   int _moves = 0;
   int _seconds = 0;
   bool _complete = false;
+  bool _completionFlowStarted = false;
+  String? _completionMessage;
+  bool _started = false;
+  bool _countdownStarted = false;
+  int _countdownSeconds = 5;
+  late DateTime _clientStartAt;
   String? _puzzleImageUrl;
   bool _puzzleImageFailed = false;
 
@@ -1078,6 +1218,9 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
     super.initState();
     if (widget.preloadedImageUrl != null) {
       _puzzleImageUrl = widget.preloadedImageUrl;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _startCountdown();
+      });
     } else {
       _loadPublishedPuzzleImage();
     }
@@ -1087,13 +1230,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       final anotherPlayerFinished =
           results.any((result) => result.id != currentUserId);
       if (!anotherPlayerFinished || _complete || !mounted) return;
-      _timer?.cancel();
-      _resultSubscription?.cancel();
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-            builder: (_) => LeagueLeaderboardPage(league: widget.league)),
-      );
+      _showCompletionFlow('Another player completed the puzzle.');
     });
     final total = widget.league.gridSize * widget.league.gridSize;
     _tiles = List<int>.generate(
@@ -1113,6 +1250,33 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       _tiles[next] = 0;
       blank = next;
     }
+  }
+
+  void _startCountdown() {
+    if (_countdownStarted || _started || !mounted) return;
+    _countdownStarted = true;
+    _clientStartAt = DateTime.now().add(const Duration(seconds: 5));
+    setState(() => _countdownSeconds = 5);
+    _tickCountdown();
+    _countdownTimer = Timer.periodic(
+        const Duration(milliseconds: 250), (_) => _tickCountdown());
+  }
+
+  void _tickCountdown() {
+    final remaining = _clientStartAt.difference(DateTime.now()).inMilliseconds;
+    if (remaining <= 0) {
+      _countdownTimer?.cancel();
+      _beginGame();
+      return;
+    }
+    if (mounted) {
+      setState(() => _countdownSeconds = (remaining / 1000).ceil());
+    }
+  }
+
+  void _beginGame() {
+    if (_started) return;
+    if (mounted) setState(() => _started = true);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !_complete) setState(() => _seconds++);
     });
@@ -1122,7 +1286,12 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
     try {
       final url = await PuzzleLibraryService.instance
           .downloadUrlFor(widget.league.storagePath);
-      if (mounted && url != null) setState(() => _puzzleImageUrl = url);
+      if (url == null) throw StateError('No shared puzzle image was selected.');
+      if (!mounted) return;
+      await precacheImage(NetworkImage(url), context);
+      if (!mounted) return;
+      setState(() => _puzzleImageUrl = url);
+      _startCountdown();
     } catch (_) {
       if (mounted) setState(() => _puzzleImageFailed = true);
     }
@@ -1152,8 +1321,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       if (_complete) {
         _timer?.cancel();
         _submitResult();
-        Future<void>.delayed(
-            const Duration(milliseconds: 700), AdService.showInterstitial);
+        Future<void>.microtask(() => _showCompletionFlow('Puzzle completed!'));
       }
     });
   }
@@ -1166,8 +1334,30 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       _timer?.cancel();
     });
     _submitResult();
-    Future<void>.delayed(
-        const Duration(milliseconds: 700), AdService.showInterstitial);
+    _showCompletionFlow('Puzzle completed!');
+  }
+
+  void _showCompletionFlow(String message) {
+    if (_completionFlowStarted || !mounted) return;
+    _completionFlowStarted = true;
+    _timer?.cancel();
+    setState(() {
+      _complete = true;
+      _completionMessage = message;
+    });
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      if (!mounted) return;
+      AdService.showInterstitial(onComplete: _openLeaderboard);
+    });
+  }
+
+  void _openLeaderboard() {
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+          builder: (_) => LeagueLeaderboardPage(league: widget.league)),
+    );
   }
 
   void _reshuffle() {
@@ -1199,7 +1389,9 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       builder: (_) => Dialog(
         child: InteractiveViewer(
           child: _puzzleImageUrl == null
-              ? Image.asset('assets/demo_puzzle.jpg', fit: BoxFit.contain)
+              ? const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Text('Shared image is loading...'))
               : Image.network(_puzzleImageUrl!, fit: BoxFit.contain),
         ),
       ),
@@ -1221,6 +1413,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _countdownTimer?.cancel();
     _resultSubscription?.cancel();
     super.dispose();
   }
@@ -1253,25 +1446,27 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
                     ),
                   ),
                   Expanded(child: _board()),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      TextButton.icon(
-                          onPressed: _showPuzzleImage,
-                          icon: const Icon(Icons.visibility_outlined),
-                          label: const Text('View image')),
-                      TextButton.icon(
-                          onPressed: _reshuffle,
-                          icon: const Icon(Icons.shuffle),
-                          label: const Text('Reshuffle')),
-                    ],
-                  ),
-                  if (!kReleaseMode)
-                    TextButton.icon(
-                      onPressed: _forceCompleteForDevelopment,
-                      icon: const Icon(Icons.bug_report_outlined),
-                      label: const Text('Force complete (development)'),
+                  if (_started) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        TextButton.icon(
+                            onPressed: _showPuzzleImage,
+                            icon: const Icon(Icons.visibility_outlined),
+                            label: const Text('View image')),
+                        TextButton.icon(
+                            onPressed: _reshuffle,
+                            icon: const Icon(Icons.shuffle),
+                            label: const Text('Reshuffle')),
+                      ],
                     ),
+                    if (!kReleaseMode)
+                      TextButton.icon(
+                        onPressed: _forceCompleteForDevelopment,
+                        icon: const Icon(Icons.bug_report_outlined),
+                        label: const Text('Force complete (development)'),
+                      ),
+                  ],
                   const SizedBox(height: 12),
                 ],
               ),
@@ -1287,7 +1482,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
         children: [
           const Icon(Icons.emoji_events, size: 72, color: Colors.amber),
           const SizedBox(height: 12),
-          const Text('Completed!',
+          Text(_completionMessage ?? 'Completed!',
               style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
           Text('Time $_seconds s    Moves $_moves'),
           const SizedBox(height: 16),
@@ -1309,6 +1504,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
 
   Widget _board() {
     final size = widget.league.gridSize;
+    if (!_started) return _countdownImage();
     if (widget.league.storagePath != null &&
         _puzzleImageUrl == null &&
         !_puzzleImageFailed) {
@@ -1356,20 +1552,15 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
                         child: Transform.translate(
                           offset: Offset(-tileCol * cell, -tileRow * cell),
                           child: _puzzleImageUrl == null
-                              ? Image.asset('assets/demo_puzzle.jpg',
-                                  width: board,
-                                  height: board,
-                                  fit: BoxFit.cover)
+                              ? const ColoredBox(color: Color(0xffe9dcf6))
                               : Image.network(
                                   _puzzleImageUrl!,
                                   width: board,
                                   height: board,
                                   fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Image.asset(
-                                      'assets/demo_puzzle.jpg',
-                                      width: board,
-                                      height: board,
-                                      fit: BoxFit.cover),
+                                  errorBuilder: (_, __, ___) =>
+                                      const ColoredBox(
+                                          color: Color(0xffe9dcf6)),
                                 ),
                         ),
                       ),
@@ -1380,6 +1571,116 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _countdownImage() {
+    final imageReady = _puzzleImageUrl != null;
+
+    return Center(
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: Container(
+          margin: const EdgeInsets.all(12),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 8))
+            ],
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              imageReady
+                  ? Image.network(_puzzleImageUrl!, fit: BoxFit.cover)
+                  : Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xffd9edff),
+                            Color(0xffeadcff),
+                            Color(0xffffe3f1),
+                          ],
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Container(
+                        margin: const EdgeInsets.all(28),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 22, vertical: 24),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: .86),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.cloud_download_rounded,
+                                color: Color(0xff5a3181), size: 42),
+                            SizedBox(height: 12),
+                            Text('Please wait',
+                                style: TextStyle(
+                                    color: Color(0xff35145f),
+                                    fontSize: 21,
+                                    fontWeight: FontWeight.w900)),
+                            SizedBox(height: 6),
+                            Text('Loading shared puzzle image...',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    color: Color(0xff6d5a82),
+                                    fontWeight: FontWeight.w600)),
+                            SizedBox(height: 16),
+                            SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 3, color: Color(0xff8b42d9)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+              if (imageReady && _countdownStarted) ...[
+                Container(color: const Color(0x660f0924)),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 34, vertical: 20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xdd4f2b72),
+                      borderRadius: BorderRadius.circular(26),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Get ready!',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 4),
+                        const Text('Everyone starts together',
+                            style: TextStyle(color: Colors.white70)),
+                        const SizedBox(height: 4),
+                        Text('$_countdownSeconds',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 78,
+                                height: .95,
+                                fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1583,7 +1884,7 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
   final _random = Random();
   XFile? _image;
   Uint8List? _imageBytes;
-  static const _size = 3;
+  int _size = 3;
   List<int> _tiles = <int>[];
   int _moves = 0;
   int _seconds = 0;
@@ -1762,45 +2063,92 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text('Solo Play', style: Theme.of(context).textTheme.headlineMedium),
+        Container(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xff08bfe8), Color(0xff5b2ee6)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: const [
+              BoxShadow(color: Color(0x332d125f), blurRadius: 18, offset: Offset(0, 8))
+            ],
+          ),
+          child: const Row(
+            children: [
+              CircleAvatar(
+                radius: 28,
+                backgroundColor: Color(0x44ffffff),
+                child: Icon(Icons.extension_rounded, color: Colors.white, size: 32),
+              ),
+              SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Solo Play', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900)),
+                    SizedBox(height: 5),
+                    Text('Slide, solve, celebrate!', style: TextStyle(color: Colors.white70)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
         const SizedBox(height: 4),
         Text('Build a puzzle from a personal image and solve it privately.',
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant)),
         const SizedBox(height: 18),
-        Card(
-          elevation: 0,
-          color: Theme.of(context).colorScheme.primaryContainer.withAlpha(130),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Icon(Icons.auto_awesome_rounded,
-                    color: Theme.of(context).colorScheme.primary),
-                const SizedBox(width: 12),
-                const Expanded(
-                    child: Text('Your image stays on this device.',
-                        style: TextStyle(fontWeight: FontWeight.w600))),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 10),
         OutlinedButton.icon(
             onPressed: _selectImage,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xff5f3b95),
+              side: const BorderSide(color: Color(0xff9a65d5), width: 1.5),
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18)),
+            ),
             icon: const Icon(Icons.photo_library_outlined),
             label: Text(_image == null ? 'Choose image' : 'Change image')),
+        const SizedBox(height: 14),
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(
+                value: 2, label: Text('2 × 2'), icon: Icon(Icons.grid_4x4)),
+            ButtonSegment(
+                value: 3, label: Text('3 × 3'), icon: Icon(Icons.grid_3x3)),
+          ],
+          selected: {_size},
+          onSelectionChanged: (value) => setState(() {
+            _size = value.first;
+            if (!_playing) _tiles = <int>[];
+          }),
+          style: ButtonStyle(
+            backgroundColor: WidgetStateProperty.resolveWith((states) =>
+                states.contains(WidgetState.selected)
+                    ? const Color(0xffffd86f)
+                    : Colors.white.withAlpha(150)),
+            foregroundColor:
+                const WidgetStatePropertyAll(Color(0xff32135e)),
+          ),
+        ),
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
+              gradient: const LinearGradient(
+                  colors: [Color(0xffd8f7ff), Color(0xffe6d5ff)]),
               borderRadius: BorderRadius.circular(16)),
-          child: const Row(children: [
-            Icon(Icons.grid_3x3),
-            SizedBox(width: 10),
-            Text('Classic 3 x 3 puzzle',
-                style: TextStyle(fontWeight: FontWeight.bold))
+          child: Row(children: [
+            const Icon(Icons.grid_3x3),
+            const SizedBox(width: 10),
+            Text('Classic $_size x $_size puzzle',
+                style: const TextStyle(fontWeight: FontWeight.bold))
           ]),
         ),
         const SizedBox(height: 20),
@@ -1848,6 +2196,12 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: _startGame,
+          style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xffd72cf2),
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(54),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18))),
           icon: const Icon(Icons.play_arrow),
           label: Text(_playing ? 'Restart puzzle' : 'Start puzzle'),
         ),
@@ -1860,7 +2214,8 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
       aspectRatio: 1,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          gradient: const LinearGradient(
+              colors: [Color(0xffdff7ff), Color(0xffffe6f4)]),
           borderRadius: BorderRadius.circular(16),
         ),
         child: _imageBytes == null

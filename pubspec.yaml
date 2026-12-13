@@ -26,5 +26,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/demo_puzzle.jpg
     - assets/puzzle_league_hero.png
