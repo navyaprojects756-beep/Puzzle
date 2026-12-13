@@ -13,7 +13,7 @@
 - iOS bundle ID prepared: `com.cheritech.puzzleleague`.
 - Solo Play with Android system image picker, local-only personal images, original-image preview, classic 3x3 puzzle, solvable shuffle, timer, moves and completion screen.
 - League create/join flow with six-digit code, anonymous Firebase player session, lobby, host-only start, synchronized countdown, shared game state and leaderboard.
-- Required player username setup: players sign in anonymously, choose a unique 5–10 character alphanumeric username before entering Solo Play or League Competition, and are identified by that username in league lobbies and leaderboards.
+- Required player username setup: players sign in anonymously, choose a unique 3–10 character alphanumeric username before entering Solo Play or League Competition, and are identified by that username in league lobbies and leaderboards.
 - Username ownership is enforced server-side with the `setUsername` callable function, `users/{uid}` profile records and a case-insensitive `usernames/{usernameKey}` reservation record. A username cannot be changed after it is set.
 - Username setup applies to every player, including the league host, and is requested only when the signed-in player has no saved username.
 - Firebase Cloud Functions deployed in `us-central1` on Node.js 22: `getUserProfile`, `setUsername`, `createLeague`, `joinLeague`, `startLeague`, `submitLeagueResult`.
@@ -75,7 +75,7 @@
 
 - The app creates an anonymous Firebase Authentication session for a new player.
 - Before opening either game mode, the app prompts for a username if one has not been saved.
-- Usernames must contain only letters and numbers and be 5–10 characters long.
+- Usernames must contain only letters and numbers and be 3–10 characters long.
 - Username comparisons are case-insensitive for uniqueness, while the entered casing is retained for display.
 - The backend verifies the saved username on league create/join requests; clients cannot supply an arbitrary display name.
 - League player documents store both `username` and `displayName`, and the username is shown in lobby and leaderboard views.

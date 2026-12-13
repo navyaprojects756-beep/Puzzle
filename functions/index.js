@@ -35,8 +35,8 @@ function chooseRandom(items) {
 
 function validateUsername(value) {
   const username = String(value ?? '').trim();
-  if (!/^[A-Za-z0-9]{5,10}$/.test(username)) {
-    throw new HttpsError('invalid-argument', 'Username must be 5 to 10 letters or numbers.');
+  if (!/^[A-Za-z0-9]{3,10}$/.test(username)) {
+    throw new HttpsError('invalid-argument', 'Username must be 3 to 10 letters or numbers.');
   }
   return username;
 }

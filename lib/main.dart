@@ -176,7 +176,7 @@ class _AppHomePageState extends State<AppHomePage> {
             textCapitalization: TextCapitalization.none,
             decoration: const InputDecoration(
               labelText: 'Username',
-              hintText: '5–10 letters or numbers',
+            hintText: '3–10 letters or numbers',
               helperText: 'This name is shown to other players.',
             ),
           ),
@@ -184,9 +184,9 @@ class _AppHomePageState extends State<AppHomePage> {
             FilledButton(
               onPressed: () async {
                 final value = controller.text.trim();
-                if (!RegExp(r'^[A-Za-z0-9]{5,10}$').hasMatch(value)) {
+                if (!RegExp(r'^[A-Za-z0-9]{3,10}$').hasMatch(value)) {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Use 5–10 letters or numbers.')));
+                      content: Text('Use 3–10 letters or numbers.')));
                   return;
                 }
                 try {
@@ -202,8 +202,9 @@ class _AppHomePageState extends State<AppHomePage> {
                       _sessionUsername = value;
                       Navigator.pop(dialogContext, value);
                     } else {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text(
+                              'That username is unavailable. Try another 3–10 character name.')));
                     }
                   }
                 }
