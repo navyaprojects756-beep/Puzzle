@@ -94,14 +94,38 @@ class PuzzleLeagueApp extends StatelessWidget {
     return MaterialApp(
       title: 'Puzzle League',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) => Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xffcfeaff), Color(0xfff5e5ff), Color(0xfffff4ff)],
+            stops: [0, .42, 1],
+          ),
+        ),
+        child: child,
+      ),
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8b5cf6)),
         useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xfffff7ff),
+        scaffoldBackgroundColor: Colors.transparent,
+        textTheme: const TextTheme(
+          headlineMedium:
+              TextStyle(color: Color(0xff241044), fontWeight: FontWeight.w900),
+          headlineSmall:
+              TextStyle(color: Color(0xff241044), fontWeight: FontWeight.w900),
+          titleLarge:
+              TextStyle(color: Color(0xff241044), fontWeight: FontWeight.w900),
+        ),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
           elevation: 0,
           centerTitle: false,
+          titleTextStyle: TextStyle(
+              color: Color(0xff241044),
+              fontSize: 25,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -.5),
         ),
         cardTheme: CardThemeData(
           elevation: 0,
