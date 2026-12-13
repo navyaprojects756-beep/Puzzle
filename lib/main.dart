@@ -176,7 +176,7 @@ class _AppHomePageState extends State<AppHomePage> {
             textCapitalization: TextCapitalization.none,
             decoration: const InputDecoration(
               labelText: 'Username',
-            hintText: '3–10 letters or numbers',
+              hintText: '3–10 letters or numbers',
               helperText: 'This name is shown to other players.',
             ),
           ),
@@ -202,8 +202,8 @@ class _AppHomePageState extends State<AppHomePage> {
                       _sessionUsername = value;
                       Navigator.pop(dialogContext, value);
                     } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text(
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text(
                               'That username is unavailable. Try another 3–10 character name.')));
                     }
                   }
@@ -222,92 +222,181 @@ class _AppHomePageState extends State<AppHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Puzzle League')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Theme.of(context).colorScheme.primary,
-                    Theme.of(context).colorScheme.tertiary
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(30),
-                boxShadow: const [
-                  BoxShadow(
-                      color: Color(0x33000000),
-                      blurRadius: 20,
-                      offset: Offset(0, 10))
-                ],
-              ),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 30,
-                    backgroundColor: Colors.white.withAlpha(45),
-                    child: Icon(Icons.extension_rounded,
-                        size: 34,
-                        color: Theme.of(context).colorScheme.onPrimary),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Puzzle League',
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.onPrimary,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        Text('Slide. Solve. Celebrate.',
-                            style: TextStyle(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onPrimary
-                                    .withAlpha(220),
-                                fontSize: 15)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 28),
-            Text('Choose your game',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
-            Text('Play at your own pace or compete with friends.',
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 18),
-            _ModeCard(
-              icon: Icons.person_outline,
-              title: 'Solo Play',
-              description: 'Use a personal image and solve privately.',
-              onTap: () => _openMode(const PuzzleHomePage()),
-            ),
-            const SizedBox(height: 14),
-            _ModeCard(
-              icon: Icons.groups_outlined,
-              title: 'League Competition',
-              description: 'Create or join a shared puzzle competition.',
-              onTap: () => _openMode(const LeagueSetupPage()),
-            ),
-          ],
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xffcfeaff), Color(0xfff5e5ff), Color(0xfffff4ff)],
+          stops: [0, .42, 1],
         ),
       ),
-      bottomNavigationBar: const _BannerAdArea(),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          titleSpacing: 20,
+          title: const Text('Puzzle League',
+              style: TextStyle(
+                  color: Color(0xff241044),
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -.6,
+                  shadows: [
+                    Shadow(
+                        color: Color(0x33000000),
+                        blurRadius: 1,
+                        offset: Offset(0, 2))
+                  ])),
+        ),
+        body: SafeArea(
+          child: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xffdceeff),
+                  Color(0xfff5e5ff),
+                  Color(0xfffff4ff)
+                ],
+                stops: [0, .42, 1],
+              ),
+            ),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+              children: [
+                _HomeHero(),
+                const SizedBox(height: 26),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('✦',
+                        style:
+                            TextStyle(color: Color(0xffffbb00), fontSize: 22)),
+                    const SizedBox(width: 8),
+                    Text('Choose Your Game',
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineSmall
+                            ?.copyWith(
+                                fontSize: 29,
+                                height: 1,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -.7,
+                                color: const Color(0xff241044),
+                                shadows: const [
+                              Shadow(
+                                  color: Color(0x33000000),
+                                  blurRadius: 1,
+                                  offset: Offset(0, 2))
+                            ])),
+                    const SizedBox(width: 8),
+                    const Text('✦',
+                        style:
+                            TextStyle(color: Color(0xffffbb00), fontSize: 22)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Center(
+                  child: Text('Play at your own pace or compete with friends!',
+                      style: TextStyle(
+                          color: Color(0xff5c4772),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600)),
+                ),
+                const SizedBox(height: 22),
+                _ModeCard(
+                  icon: Icons.extension_rounded,
+                  title: 'Solo Play',
+                  description: 'Use a personal image and solve privately.',
+                  colors: const [Color(0xff08bde8), Color(0xff27d9d0)],
+                  onTap: () => _openMode(const PuzzleHomePage()),
+                ),
+                const SizedBox(height: 16),
+                _ModeCard(
+                  icon: Icons.emoji_events_rounded,
+                  title: 'League Competition',
+                  description: 'Create or join a shared puzzle competition.',
+                  colors: const [Color(0xff8f25f5), Color(0xffd52cff)],
+                  onTap: () => _openMode(const LeagueSetupPage()),
+                ),
+              ],
+            ),
+          ),
+        ),
+        bottomNavigationBar: const _BannerAdArea(),
+      ),
+    );
+  }
+}
+
+class _HomeHero extends StatelessWidget {
+  const _HomeHero();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 226,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(32),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x442c0a66), blurRadius: 24, offset: Offset(0, 12))
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child:
+                Image.asset('assets/puzzle_league_hero.png', fit: BoxFit.cover),
+          ),
+          Positioned(
+            right: 26,
+            left: 125,
+            bottom: 27,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Text('PUZZLE',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 27,
+                        height: .9,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.2,
+                        shadows: [
+                          Shadow(color: Color(0xff32158e), blurRadius: 4)
+                        ])),
+                const Text('LEAGUE',
+                    style: TextStyle(
+                        color: Color(0xffffe331),
+                        fontSize: 30,
+                        height: .95,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.2,
+                        shadows: [
+                          Shadow(color: Color(0xff7e168f), blurRadius: 4)
+                        ])),
+                const SizedBox(height: 7),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                      color: const Color(0xffed287b).withAlpha(225),
+                      borderRadius: BorderRadius.circular(14)),
+                  child: const Text('SLIDE  •  SOLVE  •  CELEBRATE!',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -317,49 +406,76 @@ class _ModeCard extends StatelessWidget {
       {required this.icon,
       required this.title,
       required this.description,
+      required this.colors,
       required this.onTap});
 
   final IconData icon;
   final String title;
   final String description;
+  final List<Color> colors;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(24),
+    return GestureDetector(
       onTap: onTap,
-      child: Ink(
-        padding: const EdgeInsets.all(20),
+      child: Container(
+        height: 142,
+        padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
         decoration: BoxDecoration(
           gradient: LinearGradient(
-              colors: [scheme.primaryContainer, scheme.tertiaryContainer]),
-          borderRadius: BorderRadius.circular(24),
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: colors),
+          borderRadius: BorderRadius.circular(28),
           boxShadow: const [
             BoxShadow(
-                color: Color(0x25000000), blurRadius: 16, offset: Offset(0, 8))
+                color: Color(0x44371c70), blurRadius: 18, offset: Offset(0, 9))
           ],
         ),
         child: Row(
           children: [
-            CircleAvatar(
-                radius: 28,
-                backgroundColor: scheme.primary,
-                foregroundColor: scheme.onPrimary,
-                child: Icon(icon, size: 30)),
-            const SizedBox(width: 16),
+            Container(
+              width: 82,
+              height: 98,
+              decoration: BoxDecoration(
+                  color: Colors.white.withAlpha(235),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: const [
+                    BoxShadow(
+                        color: Color(0x33000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 5))
+                  ]),
+              child: Icon(icon, size: 52, color: const Color(0xff5423a9)),
+            ),
+            const SizedBox(width: 18),
             Expanded(
                 child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   Text(title,
                       style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 5),
-                  Text(description)
+                          color: Colors.white,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 8),
+                  Text(description,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600))
                 ])),
-            Icon(Icons.arrow_forward_ios_rounded, color: scheme.primary),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: const BoxDecoration(
+                  color: Colors.white, shape: BoxShape.circle),
+              child: const Icon(Icons.arrow_forward_rounded,
+                  color: Color(0xff5925ba), size: 28),
+            ),
           ],
         ),
       ),
@@ -814,7 +930,8 @@ class _LeagueCountdownPageState extends State<LeagueCountdownPage> {
     final storagePath = widget.league.storagePath;
     if (storagePath == null || storagePath.isEmpty || !mounted) return;
     try {
-      final url = await PuzzleLibraryService.instance.downloadUrlFor(storagePath);
+      final url =
+          await PuzzleLibraryService.instance.downloadUrlFor(storagePath);
       if (url != null && mounted) {
         _preloadedImageUrl = url;
         await precacheImage(NetworkImage(url), context);
@@ -833,7 +950,8 @@ class _LeagueCountdownPageState extends State<LeagueCountdownPage> {
           context,
           MaterialPageRoute(
               builder: (_) => LeagueGamePage(
-                  league: widget.league, preloadedImageUrl: _preloadedImageUrl)),
+                  league: widget.league,
+                  preloadedImageUrl: _preloadedImageUrl)),
         );
       }
       return;
