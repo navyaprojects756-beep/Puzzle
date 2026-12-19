@@ -22,7 +22,7 @@ async function requireAdmin(request) {
 }
 
 function validateGridSize(value) {
-  if (value !== 2 && value !== 3) throw new HttpsError('invalid-argument', 'Grid size must be 2 or 3.');
+  if (value !== 3) throw new HttpsError('invalid-argument', 'Grid size must be 3.');
 }
 
 function makeCode() {

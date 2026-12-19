@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class LeagueInfo {
   const LeagueInfo({
@@ -63,6 +64,8 @@ class LeagueService {
   final _auth = FirebaseAuth.instance;
   final _firestore = FirebaseFirestore.instance;
   final _functions = FirebaseFunctions.instanceFor(region: 'us-central1');
+  static const _usernameKey = 'puzzle_league_username';
+  String? _cachedUsername;
 
   Future<User> _ensureUser() async {
     final existing = _auth.currentUser;
@@ -82,17 +85,39 @@ class LeagueService {
   }
 
   Future<String?> currentUsername() async {
+    if (_cachedUsername != null) return _cachedUsername;
+    final preferences = await SharedPreferences.getInstance();
+    final savedUsername = preferences.getString(_usernameKey);
+    if (savedUsername != null && savedUsername.isNotEmpty) {
+      _cachedUsername = savedUsername;
+      return savedUsername;
+    }
     await _ensureUser();
+    final localUsername = _auth.currentUser?.displayName;
+    if (localUsername != null && localUsername.isNotEmpty) {
+      _cachedUsername = localUsername;
+      await preferences.setString(_usernameKey, localUsername);
+      return localUsername;
+    }
     final result = await _call('getUserProfile', {});
     final data = Map<String, dynamic>.from(result.data as Map);
-    return data['username'] as String?;
+    _cachedUsername = data['username'] as String?;
+    if (_cachedUsername != null && _cachedUsername!.isNotEmpty) {
+      await preferences.setString(_usernameKey, _cachedUsername!);
+    }
+    return _cachedUsername;
   }
 
   Future<String> saveUsername(String value) async {
     await _ensureUser();
     final result = await _call('setUsername', {'username': value.trim()});
     final data = Map<String, dynamic>.from(result.data as Map);
-    return data['username'] as String;
+    final username = data['username'] as String;
+    _cachedUsername = username;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_usernameKey, username);
+    await _auth.currentUser?.updateDisplayName(username);
+    return username;
   }
 
   Future<LeagueInfo> createLeague(

@@ -1,6 +1,6 @@
 # Puzzle League - Technical and Functional Project Plan
 
-> **Status updated: 28 November 2026**
+> **Status updated: 16 December 2026**
 >
 > This document records the implemented functionality, configuration, run commands, testing status, and pending release work.
 
@@ -25,19 +25,20 @@
 - Puzzle gameplay includes View Image and Reshuffle controls. Reshuffle changes only the board layout; it does not increase or reset the move count, and the timer continues.
 - Solo Play will not start until a personal image has been selected, and the selected image is displayed in the image preview area before the puzzle begins.
 - League clients listen for other players' completed results and automatically open the leaderboard when another player finishes.
-- League Competition is now fixed to one classic 3x3 mode with the standard completion-points rule; the 5x5 option and points-schedule dropdown were removed from the app UI.
+- Solo Play and League Competition use the classic 3x3 mode.
+- Firebase Functions validate league sizes as 2 or 3. Invalid sizes and state errors are presented in popup dialogs instead of persistent inline error text.
 - Home and league setup screens now use colorful gradient surfaces, rounded elevated cards and stronger visual hierarchy.
 - The complete player-facing UI now uses a playful theme with a soft multi-color background, rounded game cards, celebratory league code and countdown surfaces, colorful puzzle statistics, and a framed puzzle board across Home, Solo Play, League Setup, Lobby, Countdown, Game and Leaderboard screens.
 - The post-game leaderboard is a participant dashboard showing every lobby participant, completed/waiting status, rank, completion time, move count and points.
 - League start countdown is capped at 5 seconds in the client and scheduled for 5 seconds by the backend.
 - Solo and League completion, including development Force Complete, can show an interstitial at the completion break.
 - Banner ads reserve a bottom area, including gameplay. Interstitials are used at natural breaks, not during active puzzle play.
-- `flutter analyze`, `flutter test`, debug APK build, emulator installation and launch all passed.
+- `flutter analyze`, `flutter test`, debug APK build, release APK build, emulator installation and launch have passed during development validation.
 
 ### In progress
 
 - Final visual QA of the redesigned colorful screens on the Android emulator and physical phones.
-- Final APK validation after the latest 3x3-only and dashboard changes; the previous validation command was interrupted.
+- Final visual QA of the classic 3x3 flow and popup error states on Android emulator and physical phones.
 - Firebase Storage image workflow is deployed and functional: upload images directly under `puzzleLibrary/`; the backend uses a published metadata record or the newest image file. The mobile app has read-only access.
 
 ### Pending before release
@@ -61,6 +62,9 @@
 | Firestore database | `(default)`, `nam5` |
 | Firebase login used for deployment | `navyaprojects756@gmail.com` |
 | Cloud Functions region/runtime | `us-central1` / Node.js 22 |
+| Supported puzzle size | 3x3 |
+| League countdown | 5 seconds after the shared image is loaded |
+| Latest release APK | `build/app/outputs/flutter-apk/app-release.apk` |
 
 ### Firebase files
 
@@ -123,15 +127,51 @@ pointsAccounts/{userId}
 pointsLedger/{leagueId}_{userId}
 ```
 
+## Current functional specification
+
+### Solo Play
+
+- The player selects a local image and uses the classic 3x3 board.
+- Personal image bytes remain on the device and are never uploaded to Firebase.
+- The game generates a solvable shuffled board, tracks elapsed time and moves, and supports original-image preview and reshuffle.
+- Completion shows the result and may show an interstitial advertisement at the completion break.
+
+### League Competition
+
+- The host creates a classic 3x3 league; the grid size is stored as 3 in Firestore.
+- Players join using a six-digit code and a unique saved username.
+- All participants receive the same published Firebase Storage image and synchronized backend start time.
+- The shared image is loaded before the countdown. A five-second countdown displays the complete image in a square frame, then the selected-size puzzle board appears immediately.
+- When one player completes the puzzle, other players receive a completion message. After the completion break and interstitial ad flow, the leaderboard opens.
+- The leaderboard shows participant status, rank, completion time, moves and points.
+
+### Error and validation behavior
+
+- Backend validation allows only grid size 3.
+- League creation, join, start and Firebase state errors are shown in modal popup dialogs with an OK action.
+- Personal-image selection errors and gameplay notices use transient in-app messaging where appropriate.
+
+## Current technical specification
+
+- Flutter/Dart mobile application with Android package `com.cheritech.puzzleleague`.
+- Firebase Anonymous Authentication identifies players; username ownership is reserved server-side using `users/{uid}` and `usernames/{usernameKey}`.
+- Firestore stores league configuration, participants, game timing, results and points ledger data.
+- Firebase Storage stores published shared league images under the puzzle-library workflow. Solo images are local-only.
+- Callable Cloud Functions run on Node.js 22 in `us-central1`: `getUserProfile`, `setUsername`, `createLeague`, `joinLeague`, `startLeague`, `submitLeagueResult`, `publishPuzzle`, `setPuzzlePublished` and `listPublishedPuzzles`.
+- Firestore and Storage rules restrict client writes; authoritative league operations use callable functions.
+- Google Mobile Ads provides a bottom banner and completion-break interstitials.
+- The current release artifact is `build/app/outputs/flutter-apk/app-release.apk`.
+
 ## Run, deploy and test commands
 
-Run from `E:\Navya Projects\LeagueGames`. Flutter is installed at `C:\Users\VNavya\develop\flutter`, so the full path is used when Flutter is not on PATH.
+Run from `E:\Navya Projects\LeagueGames`. Flutter is installed at `C:\src\flutter`, so the full path is used when Flutter is not on PATH.
 
 ```powershell
-& 'C:\Users\VNavya\develop\flutter\bin\flutter.bat' pub get
-& 'C:\Users\VNavya\develop\flutter\bin\flutter.bat' analyze
-& 'C:\Users\VNavya\develop\flutter\bin\flutter.bat' test
-& 'C:\Users\VNavya\develop\flutter\bin\flutter.bat' build apk --debug
+& 'C:\src\flutter\bin\flutter.bat' pub get
+& 'C:\src\flutter\bin\flutter.bat' analyze
+& 'C:\src\flutter\bin\flutter.bat' test
+& 'C:\src\flutter\bin\flutter.bat' build apk --debug
+& 'C:\src\flutter\bin\flutter.bat' build apk --release
 ```
 
 Deploy Firebase changes:
