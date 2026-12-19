@@ -298,17 +298,15 @@ class _AppHomePageState extends State<AppHomePage> {
       context,
       PageRouteBuilder(
         pageBuilder: (_, animation, __) => page,
-        transitionDuration: const Duration(milliseconds: 420),
-        reverseTransitionDuration: const Duration(milliseconds: 280),
+        transitionDuration: const Duration(milliseconds: 300),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
         transitionsBuilder: (_, animation, __, child) {
           final curved = CurvedAnimation(
               parent: animation, curve: Curves.easeOutCubic);
           return FadeTransition(
             opacity: curved,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                      begin: const Offset(0.08, 0), end: Offset.zero)
-                  .animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: .97, end: 1).animate(curved),
               child: child,
             ),
           );
@@ -1470,6 +1468,24 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
     });
   }
 
+  void _swipeMove(Offset delta) {
+    if (!_started || _complete || delta.distance < 18) return;
+    final blank = _tiles.indexOf(0);
+    final row = blank ~/ widget.league.gridSize;
+    final col = blank % widget.league.gridSize;
+    int? source;
+    if (delta.dx.abs() > delta.dy.abs()) {
+      if (delta.dx > 0 && col > 0) source = blank - 1;
+      if (delta.dx < 0 && col < widget.league.gridSize - 1) source = blank + 1;
+    } else {
+      if (delta.dy > 0 && row > 0) source = blank - widget.league.gridSize;
+      if (delta.dy < 0 && row < widget.league.gridSize - 1) {
+        source = blank + widget.league.gridSize;
+      }
+    }
+    if (source != null) _move(source);
+  }
+
   void _forceCompleteForDevelopment() {
     if (kReleaseMode || _complete) return;
     setState(() {
@@ -1665,12 +1681,15 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
               color: Color(0x22000000), blurRadius: 18, offset: Offset(0, 8))
         ],
       ),
-      child: GridView.builder(
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate:
-            SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: size),
-        itemCount: _tiles.length,
-        itemBuilder: (context, index) {
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanEnd: (details) => _swipeMove(details.velocity.pixelsPerSecond),
+        child: GridView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate:
+              SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: size),
+          itemCount: _tiles.length,
+          itemBuilder: (context, index) {
           final tile = _tiles[index];
           if (tile == 0) return const SizedBox.shrink();
           final tileRow = (tile - 1) ~/ size;
@@ -1714,7 +1733,8 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
               ),
             ),
           );
-        },
+          },
+        ),
       ),
     );
   }
@@ -2128,6 +2148,22 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
     });
   }
 
+  void _swipeMove(Offset delta) {
+    if (!_playing || _complete || delta.distance < 18) return;
+    final blank = _tiles.indexOf(0);
+    final row = blank ~/ _size;
+    final col = blank % _size;
+    int? source;
+    if (delta.dx.abs() > delta.dy.abs()) {
+      if (delta.dx > 0 && col > 0) source = blank - 1;
+      if (delta.dx < 0 && col < _size - 1) source = blank + 1;
+    } else {
+      if (delta.dy > 0 && row > 0) source = blank - _size;
+      if (delta.dy < 0 && row < _size - 1) source = blank + _size;
+    }
+    if (source != null) _move(source);
+  }
+
   void _forceCompleteForDevelopment() {
     if (kReleaseMode || !_playing || _complete) return;
     setState(() {
@@ -2361,12 +2397,15 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
   Widget _buildBoard() {
     return AspectRatio(
       aspectRatio: 1,
-      child: GridView.builder(
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate:
-            SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: _size),
-        itemCount: _tiles.length,
-        itemBuilder: (context, index) {
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanEnd: (details) => _swipeMove(details.velocity.pixelsPerSecond),
+        child: GridView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate:
+              SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: _size),
+          itemCount: _tiles.length,
+          itemBuilder: (context, index) {
           final tile = _tiles[index];
           if (tile == 0) return const SizedBox.shrink();
           final tileRow = (tile - 1) ~/ _size;
@@ -2411,7 +2450,8 @@ class _PuzzleHomePageState extends State<PuzzleHomePage> {
                     ),
             ),
           );
-        },
+          },
+        ),
       ),
     );
   }
