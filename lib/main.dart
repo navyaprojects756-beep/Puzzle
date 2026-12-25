@@ -35,7 +35,11 @@ Future<void> main() async {
   await AdService.initializeDeviceAdMode();
   AdService.loadInterstitial();
   runApp(const PuzzleLeagueApp());
-  NotificationService.initialize();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      NotificationService.initialize();
+    });
+  });
 }
 
 class NotificationService {
@@ -1067,6 +1071,7 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
     final controller = TextEditingController();
     List<UserSearchResult> users = [];
     var searching = false;
+    var searchVersion = 0;
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -1079,6 +1084,27 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
               TextField(
                 controller: controller,
                 autofocus: true,
+                onChanged: (value) async {
+                  final version = ++searchVersion;
+                  final query = value.trim();
+                  if (query.length < 2) {
+                    setDialogState(() {
+                      users = [];
+                      searching = false;
+                    });
+                    return;
+                  }
+                  setDialogState(() => searching = true);
+                  try {
+                    final found = await LeagueService.instance.searchUsers(query);
+                    if (!context.mounted || version != searchVersion) return;
+                    setDialogState(() => users = found);
+                  } finally {
+                    if (context.mounted && version == searchVersion) {
+                      setDialogState(() => searching = false);
+                    }
+                  }
+                },
                 decoration: InputDecoration(
                     labelText: 'Search name or @handle',
                     suffixIcon: IconButton(
@@ -1131,7 +1157,7 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                     child: const Text('Invite'),
                   ),
                 ),
-              if (!searching && controller.text.length >= 2 && users.isEmpty)
+              if (!searching && controller.text.trim().length >= 2 && users.isEmpty)
                 const Padding(
                     padding: EdgeInsets.all(12), child: Text('No users found')),
             ]),
