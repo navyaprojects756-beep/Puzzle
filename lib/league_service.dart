@@ -177,6 +177,14 @@ class LeagueService {
     await _call('registerFcmToken', {'token': token});
   }
 
+  Future<List<Map<String, dynamic>>> pendingNotifications() async {
+    await _ensureUser();
+    final result = await _call('getPendingNotifications', {});
+    return (result.data as List)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
   Future<void> respondFriendRequest(String requestId, bool accept) async {
     await _call('respondFriendRequest',
         {'requestId': requestId, 'accept': accept});
@@ -187,12 +195,11 @@ class LeagueService {
         {'leagueId': leagueId, 'targetUid': targetUid});
   }
 
-  Stream<List<Map<String, dynamic>>> notifications() {
-    final uid = _auth.currentUser?.uid;
-    if (uid == null) return const Stream.empty();
-    return _firestore
+  Stream<List<Map<String, dynamic>>> notifications() async* {
+    final user = await _ensureUser();
+    yield* _firestore
         .collection('notifications')
-        .doc(uid)
+        .doc(user.uid)
         .collection('items')
         .orderBy('createdAt', descending: true)
         .limit(50)

@@ -14,6 +14,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
@@ -33,6 +34,8 @@ Future<void> main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await MobileAds.instance.initialize();
   await AdService.initializeDeviceAdMode();
+  final packageInfo = await PackageInfo.fromPlatform();
+  AdService.buildLabel = 'v${packageInfo.version}+${packageInfo.buildNumber}';
   AdService.loadInterstitial();
   runApp(const PuzzleLeagueApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -43,6 +46,7 @@ Future<void> main() async {
 }
 
 class NotificationService {
+  static final gameScreenActive = ValueNotifier<bool>(false);
   static Future<void> initialize() async {
     final messaging = FirebaseMessaging.instance;
     await messaging.requestPermission(alert: true, badge: true, sound: true);
@@ -64,6 +68,7 @@ class NotificationService {
 }
 
 class AdService {
+  static String buildLabel = 'build unknown';
   static InterstitialAd? _interstitial;
   static bool _isLoadingInterstitial = false;
   static bool _isEmulator = true;
@@ -72,6 +77,8 @@ class AdService {
       _isEmulator ? _testBannerAdUnitId : _liveBannerAdUnitId;
   static String get interstitialAdUnitId =>
       _isEmulator ? _testInterstitialAdUnitId : _liveInterstitialAdUnitId;
+
+  static bool get isEmulator => _isEmulator;
 
   static Future<void> initializeDeviceAdMode() async {
     try {
@@ -146,6 +153,230 @@ class AdService {
   }
 }
 
+class NotificationOverlay extends StatefulWidget {
+  const NotificationOverlay({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<NotificationOverlay> createState() => _NotificationOverlayState();
+}
+
+class _NotificationOverlayState extends State<NotificationOverlay> {
+  StreamSubscription<List<Map<String, dynamic>>>? _subscription;
+  final Set<String> _knownIds = {};
+  bool _initialSnapshotLoaded = false;
+  Map<String, dynamic>? _popup;
+  Timer? _popupTimer;
+  Timer? _pollTimer;
+  bool _dialogOpen = false;
+  final Set<String> _dismissedDialogIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _subscription = LeagueService.instance.notifications().listen(_onItems);
+      _refreshPending();
+      _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        _refreshPending();
+      });
+    });
+  }
+
+  Future<void> _refreshPending() async {
+    try {
+      final items = await LeagueService.instance.pendingNotifications();
+      debugPrint('NOTIFICATION_POLL success count=${items.length} ids=${items.map((item) => item['id']).toList()}');
+      if (items.isNotEmpty) {
+        _onItems(items);
+        if (_popup == null && !NotificationService.gameScreenActive.value && mounted) {
+          debugPrint('NOTIFICATION_POPUP render id=${items.first['id']}');
+          setState(() => _popup = items.first);
+        }
+        _showPendingDialog(items.first);
+      }
+    } catch (error, stack) {
+      debugPrint('NOTIFICATION_POLL failed: $error');
+      debugPrintStack(stackTrace: stack);
+      // Firestore stream remains the primary notification source.
+    }
+  }
+
+  Future<void> _showPendingDialog(Map<String, dynamic> item) async {
+    final id = item['id'] as String?;
+    debugPrint('NOTIFICATION_DIALOG attempt id=$id open=$_dialogOpen dismissed=${id == null ? false : _dismissedDialogIds.contains(id)}');
+    if (id == null || _dialogOpen || _dismissedDialogIds.contains(id) ||
+        NotificationService.gameScreenActive.value || !mounted) return;
+    _dialogOpen = true;
+    final type = item['type'] as String? ?? '';
+    final payload = Map<String, dynamic>.from(item['payload'] as Map? ?? {});
+    await showDialog<void>(
+      context: _rootNavigatorKey.currentState?.context ?? context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        var busy = false;
+        return StatefulBuilder(builder: (context, setDialogState) {
+          Future<void> respond(bool accept) async {
+            setDialogState(() => busy = true);
+            try {
+              if (type == 'friend_request') {
+                await LeagueService.instance.respondFriendRequest(
+                    payload['requestId'] as String, accept);
+              } else if (type == 'league_invite') {
+                await LeagueService.instance.respondLeagueInvite(
+                    payload['inviteId'] as String, accept);
+              }
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+            } finally {
+              if (dialogContext.mounted) setDialogState(() => busy = false);
+            }
+          }
+
+          return AlertDialog(
+            title: Row(children: [
+              const Icon(Icons.notifications_active_outlined),
+              const SizedBox(width: 8),
+              Expanded(child: Text(item['title'] as String? ?? 'Notification')),
+            ]),
+            content: Text(item['body'] as String? ?? ''),
+            actions: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () {
+                        _dismissedDialogIds.add(id);
+                        Navigator.of(dialogContext).pop();
+                      },
+                child: const Text('Close'),
+              ),
+              if (type == 'friend_request' || type == 'league_invite')
+                TextButton(
+                  onPressed: busy ? null : () => respond(false),
+                  child: const Text('Decline'),
+                ),
+              if (type == 'friend_request' || type == 'league_invite')
+                FilledButton(
+                  onPressed: busy ? null : () => respond(true),
+                  child: busy
+                      ? const SizedBox(width: 18, height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : Text(type == 'league_invite' ? 'Accept and join' : 'Accept'),
+                ),
+            ],
+          );
+        });
+      },
+    );
+    _dialogOpen = false;
+    _dismissedDialogIds.add(id);
+  }
+
+  void _onItems(List<Map<String, dynamic>> items) {
+    debugPrint('NOTIFICATION_ITEMS count=${items.length} initial=$_initialSnapshotLoaded game=${NotificationService.gameScreenActive.value}');
+    if (!_initialSnapshotLoaded) {
+      _initialSnapshotLoaded = true;
+      _knownIds.addAll(items.map((item) => item['id'] as String));
+      final unread = items.where((item) => item['read'] != true).toList();
+      if (unread.isNotEmpty && !NotificationService.gameScreenActive.value && mounted) {
+        setState(() => _popup = unread.first);
+      }
+      return;
+    }
+    final fresh = items.where((item) => !_knownIds.contains(item['id'])).toList();
+    _knownIds.addAll(items.map((item) => item['id'] as String));
+    if (fresh.isEmpty || NotificationService.gameScreenActive.value || !mounted) return;
+    setState(() => _popup = fresh.first);
+  }
+
+  Future<void> _respondToPopup(bool accept) async {
+    final popup = _popup;
+    if (popup == null) return;
+    final type = popup['type'] as String? ?? '';
+    final payload = Map<String, dynamic>.from(popup['payload'] as Map? ?? {});
+    try {
+      if (type == 'friend_request') {
+        await LeagueService.instance.respondFriendRequest(
+            payload['requestId'] as String, accept);
+      } else if (type == 'league_invite') {
+        await LeagueService.instance.respondLeagueInvite(
+            payload['inviteId'] as String, accept);
+      }
+    } finally {
+      if (mounted) setState(() => _popup = null);
+    }
+  }
+
+  @override
+  void dispose() {
+    _popupTimer?.cancel();
+    _pollTimer?.cancel();
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: NotificationService.gameScreenActive,
+      builder: (context, gameActive, _) => Stack(
+        children: [
+          widget.child,
+          if (_popup != null && !gameActive)
+            Positioned(
+              top: 12,
+              left: 16,
+              right: 16,
+              child: Material(
+                elevation: 12,
+                borderRadius: BorderRadius.circular(18),
+                color: Colors.white,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        const CircleAvatar(
+                            child: Icon(Icons.notifications_active_outlined)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Text(
+                                _popup!['title'] as String? ?? 'Notification',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold))),
+                        IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(() => _popup = null)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Text(_popup!['body'] as String? ?? ''),
+                      if (_popup!['type'] == 'friend_request' ||
+                          _popup!['type'] == 'league_invite') ...[
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          FilledButton(
+                              onPressed: () => _respondToPopup(true),
+                              child: Text(_popup!['type'] == 'league_invite'
+                                  ? 'Accept and join'
+                                  : 'Accept')),
+                          const SizedBox(width: 8),
+                          TextButton(
+                              onPressed: () => _respondToPopup(false),
+                              child: const Text('Decline')),
+                        ]),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class PuzzleLeagueApp extends StatelessWidget {
   const PuzzleLeagueApp({super.key});
 
@@ -164,7 +395,7 @@ class PuzzleLeagueApp extends StatelessWidget {
             stops: [0, .42, 1],
           ),
         ),
-        child: child,
+        child: NotificationOverlay(child: child ?? const SizedBox.shrink()),
       ),
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8b5cf6)),
@@ -229,6 +460,7 @@ class AppHomePage extends StatefulWidget {
 
 class _AppHomePageState extends State<AppHomePage> {
   String? _sessionUsername;
+  String? _sessionDisplayName;
   final _usernameController = TextEditingController();
 
   @override
@@ -245,9 +477,12 @@ class _AppHomePageState extends State<AppHomePage> {
 
   Future<void> _warmUsername() async {
     try {
-      final username = await LeagueService.instance.currentUsername();
-      if (mounted && username != null) {
-        setState(() => _sessionUsername = username);
+      final profile = await LeagueService.instance.currentProfile();
+      if (mounted && profile != null) {
+        setState(() {
+          _sessionUsername = profile['handle'];
+          _sessionDisplayName = profile['displayName'];
+        });
       }
     } catch (_) {
       // The username prompt or league action will handle this if needed.
@@ -388,19 +623,48 @@ class _AppHomePageState extends State<AppHomePage> {
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           titleSpacing: 20,
-          title: const Text('Puzzle League',
-              style: TextStyle(
-                  color: Color(0xff241044),
-                  fontSize: 26,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -.6,
-                  shadows: [
-                    Shadow(
-                        color: Color(0x33000000),
-                        blurRadius: 1,
-                        offset: Offset(0, 2))
-                  ])),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Puzzle League',
+                  style: TextStyle(
+                      color: Color(0xff241044),
+                      fontSize: 26,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -.6,
+                      shadows: [
+                        Shadow(
+                            color: Color(0x33000000),
+                            blurRadius: 1,
+                            offset: Offset(0, 2))
+                      ])),
+              if (_sessionDisplayName != null)
+                Text(_sessionDisplayName!,
+                    style: const TextStyle(
+                        color: Color(0xff4f4160),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700)),
+              if (_sessionUsername != null)
+                Text('@${_sessionUsername!}',
+                    style: const TextStyle(
+                        color: Color(0xff6d45b2),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700)),
+            ],
+          ),
           actions: [
+            IconButton(
+              tooltip: 'My profile',
+              icon: const Icon(Icons.account_circle_outlined),
+              onPressed: () async {
+                await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const ProfilePage()));
+                _warmUsername();
+              },
+            ),
             IconButton(
               tooltip: 'Notifications',
               icon: const Icon(Icons.notifications_outlined),
@@ -491,8 +755,131 @@ class _AppHomePageState extends State<AppHomePage> {
   }
 }
 
-class NotificationsPage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  final _nameController = TextEditingController();
+  String? _handle;
+  bool _loading = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final profile = await LeagueService.instance.currentProfile();
+      if (!mounted) return;
+      setState(() {
+        _handle = profile?['handle'];
+        _nameController.text = profile?['displayName'] ?? '';
+        _loading = false;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    final name = _nameController.text.trim();
+    if (name.length < 2 || name.length > 30) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Friendly name must be 2 to 30 characters.')));
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await LeagueService.instance.saveUsername(name);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Profile updated.')));
+        await _loadProfile();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('My profile')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                const CircleAvatar(
+                    radius: 42,
+                    child: Icon(Icons.person, size: 44)),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _nameController,
+                  maxLength: 30,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                      labelText: 'Friendly name',
+                      helperText: 'This name can be changed anytime.',
+                      border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 14),
+                InputDecorator(
+                  decoration: const InputDecoration(
+                      labelText: 'Unique username',
+                      helperText:
+                          'This permanent handle is used for search and invites.',
+                      border: OutlineInputBorder()),
+                  child: Text(_handle == null ? '' : '@$_handle'),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.save_outlined),
+                  label: Text(_saving ? 'Saving...' : 'Save profile'),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class NotificationsPage extends StatefulWidget {
   const NotificationsPage({super.key});
+
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  final Set<String> _processing = {};
 
   @override
   Widget build(BuildContext context) {
@@ -533,20 +920,32 @@ class NotificationsPage extends StatelessWidget {
                       const SizedBox(height: 10),
                       Row(children: [
                         FilledButton(
-                          onPressed: () async {
+                          onPressed: _processing.contains(item['id'])
+                              ? null
+                              : () async {
+                            setState(() => _processing.add(item['id'] as String));
                             await LeagueService.instance.respondFriendRequest(
                                 payload['requestId'] as String, true);
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(content: Text('Friend request accepted.')));
                             }
+                            if (mounted) setState(() => _processing.remove(item['id'] as String));
                           },
-                          child: const Text('Accept'),
+                          child: _processing.contains(item['id'])
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('Accept'),
                         ),
                         const SizedBox(width: 8),
                         TextButton(
-                          onPressed: () => LeagueService.instance
-                              .respondFriendRequest(payload['requestId'] as String, false),
+                          onPressed: _processing.contains(item['id'])
+                              ? null
+                              : () async {
+                                  setState(() => _processing.add(item['id'] as String));
+                                  await LeagueService.instance.respondFriendRequest(
+                                      payload['requestId'] as String, false);
+                                  if (mounted) setState(() => _processing.remove(item['id'] as String));
+                                },
                           child: const Text('Decline'),
                         ),
                       ])
@@ -554,15 +953,33 @@ class NotificationsPage extends StatelessWidget {
                     if (isInvite) ...[
                       const SizedBox(height: 10),
                       FilledButton(
-                        onPressed: () async {
+                        onPressed: _processing.contains(item['id'])
+                            ? null
+                            : () async {
+                          setState(() => _processing.add(item['id'] as String));
                           await LeagueService.instance.respondLeagueInvite(
                               payload['inviteId'] as String, true);
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(content: Text('League joined. Open League Competition to continue.')));
                           }
+                          if (mounted) setState(() => _processing.remove(item['id'] as String));
                         },
-                        child: const Text('Accept and join'),
+                        child: _processing.contains(item['id'])
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('Accept and join'),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: _processing.contains(item['id'])
+                            ? null
+                            : () async {
+                                setState(() => _processing.add(item['id'] as String));
+                                await LeagueService.instance.respondLeagueInvite(
+                                    payload['inviteId'] as String, false);
+                                if (mounted) setState(() => _processing.remove(item['id'] as String));
+                              },
+                        child: const Text('Decline'),
                       ),
                     ],
                   ]),
@@ -597,6 +1014,22 @@ class _HomeHero extends StatelessWidget {
             child:
                 Image.asset('assets/puzzle_league_hero.png', fit: BoxFit.cover),
           ),
+          if (AdService.isEmulator)
+            Positioned(
+              top: 10,
+              right: 12,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(190),
+                    borderRadius: BorderRadius.circular(8)),
+                child: Text(AdService.buildLabel,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold)),
+              ),
+            ),
           Positioned(
             right: 26,
             left: 125,
@@ -1072,6 +1505,9 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
     List<UserSearchResult> users = [];
     var searching = false;
     var searchVersion = 0;
+    var dialogOpen = true;
+    final sendingUsers = <String>{};
+    final sentUsers = <String>{};
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -1088,19 +1524,21 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                   final version = ++searchVersion;
                   final query = value.trim();
                   if (query.length < 2) {
+                    if (!dialogOpen || !context.mounted) return;
                     setDialogState(() {
                       users = [];
                       searching = false;
                     });
                     return;
                   }
+                  if (!dialogOpen || !context.mounted) return;
                   setDialogState(() => searching = true);
                   try {
                     final found = await LeagueService.instance.searchUsers(query);
-                    if (!context.mounted || version != searchVersion) return;
+                    if (!dialogOpen || !context.mounted || version != searchVersion) return;
                     setDialogState(() => users = found);
                   } finally {
-                    if (context.mounted && version == searchVersion) {
+                    if (dialogOpen && context.mounted && version == searchVersion) {
                       setDialogState(() => searching = false);
                     }
                   }
@@ -1111,12 +1549,13 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                         icon: const Icon(Icons.search),
                         onPressed: () async {
                           if (controller.text.trim().length < 2) return;
+                          if (!dialogOpen || !context.mounted) return;
                           setDialogState(() => searching = true);
                           try {
                             users = await LeagueService.instance
                                 .searchUsers(controller.text.trim());
                           } finally {
-                            if (context.mounted) {
+                            if (dialogOpen && context.mounted) {
                               setDialogState(() => searching = false);
                             }
                           }
@@ -1130,31 +1569,49 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                   title: Text(user.displayName),
                   subtitle: Text('@${user.handle}'),
                   trailing: TextButton(
-                    onPressed: () async {
-                      try {
-                        await LeagueService.instance.sendLeagueInvite(
-                            widget.league.id, user.uid);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                              content: Text('League invitation sent.')));
-                        }
-                      } catch (_) {
-                        try {
-                          await LeagueService.instance
-                              .sendFriendRequest(user.uid);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                                content: Text('Friend request sent. Accept it before sending a league invite.')));
-                          }
-                        } catch (error) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('$error')));
-                          }
-                        }
-                      }
-                    },
-                    child: const Text('Invite'),
+                    onPressed: sendingUsers.contains(user.uid) ||
+                            sentUsers.contains(user.uid)
+                        ? null
+                        : () async {
+                            if (!dialogOpen || !context.mounted) return;
+                            setDialogState(() => sendingUsers.add(user.uid));
+                            try {
+                              try {
+                                await LeagueService.instance.sendLeagueInvite(
+                                    widget.league.id, user.uid);
+                                if (dialogOpen && context.mounted) {
+                                  setDialogState(() => sentUsers.add(user.uid));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text('League invitation sent.')));
+                                }
+                              } catch (_) {
+                                await LeagueService.instance
+                                    .sendFriendRequest(user.uid);
+                                if (dialogOpen && context.mounted) {
+                                  setDialogState(() => sentUsers.add(user.uid));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text('Friend request sent. Accept it before sending a league invite.')));
+                                }
+                              }
+                            } catch (error) {
+                              if (dialogOpen && context.mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(SnackBar(content: Text('$error')));
+                              }
+                            } finally {
+                              if (context.mounted) {
+                                setDialogState(() => sendingUsers.remove(user.uid));
+                              }
+                            }
+                          },
+                    child: sendingUsers.contains(user.uid)
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text(sentUsers.contains(user.uid) ? 'Sent ✓' : 'Invite'),
                   ),
                 ),
               if (!searching && controller.text.trim().length >= 2 && users.isEmpty)
@@ -1164,13 +1621,19 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: () {
+                  dialogOpen = false;
+                  searchVersion++;
+                  Navigator.pop(dialogContext);
+                },
                 child: const Text('Close'))
           ],
         ),
       ),
     );
-    controller.dispose();
+    dialogOpen = false;
+    searchVersion++;
+    Future<void>.delayed(const Duration(milliseconds: 500), controller.dispose);
   }
 
   Future<void> _start() async {
@@ -1660,6 +2123,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
   @override
   void initState() {
     super.initState();
+    NotificationService.gameScreenActive.value = true;
     if (widget.preloadedImageUrl != null) {
       _puzzleImageUrl = widget.preloadedImageUrl;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1894,6 +2358,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
 
   @override
   void dispose() {
+    NotificationService.gameScreenActive.value = false;
     _timer?.cancel();
     _countdownTimer?.cancel();
     _progressTimer?.cancel();

@@ -365,6 +365,8 @@ async function addNotification(uid, type, title, body, payload = {}) {
       android: { priority: 'high', notification: { channelId: 'puzzle_league_notifications' } },
     });
   }
+  console.log('notification-created', { uid, type, notificationId: notification.id });
+  return notification.id;
 }
 
 exports.registerFcmToken = onCall(async (request) => {
@@ -375,6 +377,43 @@ exports.registerFcmToken = onCall(async (request) => {
     updatedAt: FieldValue.serverTimestamp(), platform: request.data?.platform ?? 'mobile',
   }, { merge: true });
   return { registered: true };
+});
+
+exports.getPendingNotifications = onCall(async (request) => {
+  const uid = requireUser(request);
+  console.log('pending-notifications-start', { uid });
+  const [friendRequests, leagueInvites] = await Promise.all([
+    db.collection('friendRequests').where('receiverId', '==', uid).limit(50).get(),
+    db.collection('leagueInvites').where('receiverId', '==', uid).limit(50).get(),
+  ]);
+  const result = [];
+  for (const doc of friendRequests.docs) {
+    const data = doc.data();
+    if (data.status !== 'pending') continue;
+    const sender = (await db.collection('users').doc(data.senderId).get()).data() || {};
+    result.push({
+      id: `friend_${doc.id}`,
+      type: 'friend_request',
+      title: 'New friend request',
+      body: `${sender.displayName || sender.handle || 'A player'} wants to be your friend.`,
+      payload: { requestId: doc.id, senderId: data.senderId },
+      read: false,
+    });
+  }
+  for (const doc of leagueInvites.docs) {
+    const data = doc.data();
+    if (data.status !== 'pending') continue;
+    result.push({
+      id: `invite_${doc.id}`,
+      type: 'league_invite',
+      title: 'League invitation',
+      body: 'A friend invited you to join a Puzzle League.',
+      payload: { inviteId: doc.id, leagueId: data.leagueId },
+      read: false,
+    });
+  }
+  console.log('pending-notifications-result', { uid, count: result.length, ids: result.map((item) => item.id) });
+  return result;
 });
 
 exports.searchUsers = onCall(async (request) => {
@@ -397,6 +436,7 @@ exports.searchUsers = onCall(async (request) => {
 exports.sendFriendRequest = onCall(async (request) => {
   const uid = requireUser(request);
   const targetUid = String(request.data?.targetUid ?? '');
+  console.log('friend-request-start', { senderId: uid, targetUid });
   if (!targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Invalid friend target.');
   const target = await db.collection('users').doc(targetUid).get();
   if (!target.exists) throw new HttpsError('not-found', 'User not found.');
@@ -405,7 +445,8 @@ exports.sendFriendRequest = onCall(async (request) => {
   const requestRef = db.collection('friendRequests').doc(`${uid}_${targetUid}`);
   await requestRef.set({ senderId: uid, receiverId: targetUid, status: 'pending', createdAt: FieldValue.serverTimestamp() }, { merge: true });
   const sender = (await db.collection('users').doc(uid).get()).data() || {};
-  await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, { requestId: requestRef.id, senderId: uid });
+  const notificationId = await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, { requestId: requestRef.id, senderId: uid });
+  console.log('friend-request-complete', { senderId: uid, targetUid, requestId: requestRef.id, notificationId });
   return { accepted: true };
 });
 
