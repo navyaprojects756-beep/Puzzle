@@ -1,6 +1,8 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { getStorage } = require('firebase-admin/storage');
+const { getMessaging } = require('firebase-admin/messaging');
+const crypto = require('crypto');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 
 initializeApp();
@@ -45,19 +47,99 @@ function usernameKey(username) {
   return username.toLowerCase();
 }
 
+function displayName(value) {
+  const name = String(value ?? '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 30) {
+    throw new HttpsError('invalid-argument', 'Friendly name must be 2 to 30 characters.');
+  }
+  return name;
+}
+
+function handleBase(value) {
+  const base = String(value ?? 'player').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+  return base || 'player';
+}
+
+function makeHandle(base) {
+  return `${handleBase(base)}${crypto.randomBytes(3).toString('hex')}`;
+}
+
 async function requireProfileUsername(uid, suppliedUsername) {
   const profile = await db.collection('users').doc(uid).get();
-  const username = profile.exists ? profile.data().username : null;
-  if (!username || username !== validateUsername(suppliedUsername)) {
-    throw new HttpsError('failed-precondition', 'Choose a username before playing.');
+  const data = profile.data() || {};
+  let handle = data.handle;
+  if (!handle) {
+    const name = data.displayName || data.username || 'Player';
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const candidate = makeHandle(name);
+      const handleSnap = await db.collection('handles').doc(candidate).get();
+      if (!handleSnap.exists) {
+        handle = candidate;
+        await db.collection('users').doc(uid).set({
+          displayName: name,
+          displayNameLower: String(name).toLowerCase(),
+          handle,
+          handleLower: handle.toLowerCase(),
+          username: handle,
+          usernameKey: handle.toLowerCase(),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+        await db.collection('handles').doc(handle).set({ uid, handle, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+        break;
+      }
+    }
   }
-  return username;
+  handle = handle || data.username;
+  if (!handle || (suppliedUsername && suppliedUsername !== handle && suppliedUsername !== data.username)) {
+    throw new HttpsError('failed-precondition', 'Choose a friendly name before playing.');
+  }
+  return { displayName: data.displayName || data.username || handle, handle };
 }
 
 exports.getUserProfile = onCall(async (request) => {
   const uid = requireUser(request);
   const profile = await db.collection('users').doc(uid).get();
-  return { username: profile.exists ? profile.data().username ?? null : null };
+  const data = profile.exists ? profile.data() : {};
+  return {
+    username: data.username ?? null,
+    handle: data.handle ?? data.username ?? null,
+    displayName: data.displayName ?? data.username ?? null,
+  };
+});
+
+exports.setProfile = onCall(async (request) => {
+  const uid = requireUser(request);
+  const name = displayName(request.data?.displayName);
+  const profileRef = db.collection('users').doc(uid);
+  const profileSnap = await profileRef.get();
+  const old = profileSnap.exists ? profileSnap.data() : {};
+  let handle = old.handle || old.username;
+  if (!handle) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const candidate = makeHandle(name);
+      const handleSnap = await db.collection('handles').doc(candidate).get();
+      if (!handleSnap.exists) {
+        handle = candidate;
+        break;
+      }
+    }
+  }
+  if (!handle) throw new HttpsError('aborted', 'Could not generate a unique handle.');
+  const batch = db.batch();
+  batch.set(profileRef, {
+    displayName: name,
+    displayNameLower: name.toLowerCase(),
+    handle,
+    handleLower: handle.toLowerCase(),
+    username: handle,
+    usernameKey: handle.toLowerCase(),
+    createdAt: old.createdAt || FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  batch.set(db.collection('handles').doc(handle), { uid, handle, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  batch.set(db.collection('usernames').doc(handle.toLowerCase()), { uid, username: handle, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  await batch.commit();
+  return { displayName: name, handle };
 });
 
 exports.setUsername = onCall(async (request) => {
@@ -83,7 +165,7 @@ exports.setUsername = onCall(async (request) => {
 
 exports.createLeague = onCall(async (request) => {
   const uid = requireUser(request);
-  const username = await requireProfileUsername(uid, request.data?.username);
+  const profile = await requireProfileUsername(uid, request.data?.username);
   const gridSize = Number(request.data?.gridSize ?? 3);
   const pointsSchedule = String(request.data?.pointsSchedule ?? 'Standard: completion + placement points');
   validateGridSize(gridSize);
@@ -129,8 +211,9 @@ exports.createLeague = onCall(async (request) => {
       updatedAt: FieldValue.serverTimestamp(),
     });
     batch.set(leagueRef.collection('players').doc(uid), {
-      displayName: username,
-      username,
+      displayName: profile.displayName,
+      handle: profile.handle,
+      username: profile.handle,
       joinedAt: FieldValue.serverTimestamp(),
       readyStatus: true,
       participationStatus: 'joined',
@@ -143,7 +226,7 @@ exports.createLeague = onCall(async (request) => {
 
 exports.joinLeague = onCall(async (request) => {
   const uid = requireUser(request);
-  const username = await requireProfileUsername(uid, request.data?.username);
+  const profile = await requireProfileUsername(uid, request.data?.username);
   const code = String(request.data?.code ?? '').trim();
   if (!/^\d{6}$/.test(code)) throw new HttpsError('invalid-argument', 'League code must contain six digits.');
 
@@ -154,8 +237,9 @@ exports.joinLeague = onCall(async (request) => {
   if (data.status !== 'lobby') throw new HttpsError('failed-precondition', 'This league has already started.');
 
   await league.ref.collection('players').doc(uid).set({
-    displayName: username,
-    username,
+    displayName: profile.displayName,
+    handle: profile.handle,
+    username: profile.handle,
     joinedAt: FieldValue.serverTimestamp(),
     readyStatus: false,
     participationStatus: 'joined',
@@ -260,6 +344,117 @@ exports.updateLeagueProgress = onCall(async (request) => {
     pointsAwarded: 0,
   }, { merge: true });
   return { accepted: true };
+});
+
+function friendshipId(a, b) {
+  return [a, b].sort().join('_');
+}
+
+async function addNotification(uid, type, title, body, payload = {}) {
+  const notification = await db.collection('notifications').doc(uid).collection('items').add({
+    type, title, body, payload, read: false, createdAt: FieldValue.serverTimestamp(),
+  });
+  const tokenSnapshot = await db.collection('users').doc(uid).collection('fcmTokens').get();
+  const tokens = tokenSnapshot.docs.map((doc) => doc.id).filter(Boolean);
+  if (tokens.length > 0) {
+    const data = Object.fromEntries(Object.entries({ type, notificationId: notification.id, ...payload }).map(([key, value]) => [key, String(value)]));
+    await getMessaging().sendEachForMulticast({
+      tokens,
+      notification: { title, body },
+      data,
+      android: { priority: 'high', notification: { channelId: 'puzzle_league_notifications' } },
+    });
+  }
+}
+
+exports.registerFcmToken = onCall(async (request) => {
+  const uid = requireUser(request);
+  const token = String(request.data?.token ?? '').trim();
+  if (!token || token.length > 4096) throw new HttpsError('invalid-argument', 'Invalid notification token.');
+  await db.collection('users').doc(uid).collection('fcmTokens').doc(token).set({
+    updatedAt: FieldValue.serverTimestamp(), platform: request.data?.platform ?? 'mobile',
+  }, { merge: true });
+  return { registered: true };
+});
+
+exports.searchUsers = onCall(async (request) => {
+  const uid = requireUser(request);
+  const query = String(request.data?.query ?? '').trim().toLowerCase();
+  if (query.length < 2) return [];
+  const [handles, names] = await Promise.all([
+    db.collection('users').orderBy('handleLower').startAt(query).endAt(`${query}\uf8ff`).limit(20).get(),
+    db.collection('users').orderBy('displayNameLower').startAt(query).endAt(`${query}\uf8ff`).limit(20).get(),
+  ]);
+  const result = new Map();
+  for (const doc of [...handles.docs, ...names.docs]) {
+    if (doc.id === uid) continue;
+    const data = doc.data();
+    result.set(doc.id, { uid: doc.id, displayName: data.displayName || data.handle, handle: data.handle });
+  }
+  return [...result.values()].slice(0, 20);
+});
+
+exports.sendFriendRequest = onCall(async (request) => {
+  const uid = requireUser(request);
+  const targetUid = String(request.data?.targetUid ?? '');
+  if (!targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Invalid friend target.');
+  const target = await db.collection('users').doc(targetUid).get();
+  if (!target.exists) throw new HttpsError('not-found', 'User not found.');
+  const friendshipRef = db.collection('friendships').doc(friendshipId(uid, targetUid));
+  if ((await friendshipRef.get()).exists) return { accepted: true };
+  const requestRef = db.collection('friendRequests').doc(`${uid}_${targetUid}`);
+  await requestRef.set({ senderId: uid, receiverId: targetUid, status: 'pending', createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  const sender = (await db.collection('users').doc(uid).get()).data() || {};
+  await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, { requestId: requestRef.id, senderId: uid });
+  return { accepted: true };
+});
+
+exports.respondFriendRequest = onCall(async (request) => {
+  const uid = requireUser(request);
+  const requestId = String(request.data?.requestId ?? '');
+  const accept = request.data?.accept === true;
+  const ref = db.collection('friendRequests').doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().receiverId !== uid || snap.data().status !== 'pending') throw new HttpsError('not-found', 'Friend request not found.');
+  const senderId = snap.data().senderId;
+  await ref.update({ status: accept ? 'accepted' : 'declined', respondedAt: FieldValue.serverTimestamp() });
+  if (accept) await db.collection('friendships').doc(friendshipId(uid, senderId)).set({ users: [uid, senderId], createdAt: FieldValue.serverTimestamp() });
+  await addNotification(senderId, accept ? 'friend_accepted' : 'friend_declined', accept ? 'Friend request accepted' : 'Friend request declined', accept ? 'You are now friends.' : 'Your friend request was declined.');
+  return { accepted: accept };
+});
+
+exports.sendLeagueInvite = onCall(async (request) => {
+  const uid = requireUser(request);
+  const leagueId = String(request.data?.leagueId ?? '');
+  const targetUid = String(request.data?.targetUid ?? '');
+  if (!leagueId || !targetUid || targetUid === uid) throw new HttpsError('invalid-argument', 'Invalid league invitation.');
+  const friendship = await db.collection('friendships').doc(friendshipId(uid, targetUid)).get();
+  if (!friendship.exists) throw new HttpsError('permission-denied', 'You can invite friends only.');
+  const league = await db.collection('leagues').doc(leagueId).get();
+  if (!league.exists || league.data().hostUserId !== uid || league.data().status !== 'lobby') throw new HttpsError('failed-precondition', 'Only the host can invite to an open league.');
+  const inviteRef = db.collection('leagueInvites').doc(`${leagueId}_${targetUid}`);
+  await inviteRef.set({ leagueId, senderId: uid, receiverId: targetUid, status: 'pending', code: league.data().leagueCode, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  await addNotification(targetUid, 'league_invite', 'League invitation', 'A friend invited you to join a Puzzle League.', { inviteId: inviteRef.id, leagueId });
+  return { accepted: true };
+});
+
+exports.respondLeagueInvite = onCall(async (request) => {
+  const uid = requireUser(request);
+  const inviteId = String(request.data?.inviteId ?? '');
+  const accept = request.data?.accept === true;
+  const ref = db.collection('leagueInvites').doc(inviteId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().receiverId !== uid || snap.data().status !== 'pending') throw new HttpsError('not-found', 'League invitation not found.');
+  const data = snap.data();
+  const leagueRef = db.collection('leagues').doc(data.leagueId);
+  const league = await leagueRef.get();
+  if (accept && (!league.exists || league.data().status !== 'lobby')) throw new HttpsError('failed-precondition', 'This league is no longer open.');
+  if (accept) {
+    const profile = (await db.collection('users').doc(uid).get()).data() || {};
+    await leagueRef.collection('players').doc(uid).set({ displayName: profile.displayName || profile.handle, handle: profile.handle, username: profile.handle, joinedAt: FieldValue.serverTimestamp(), readyStatus: false, participationStatus: 'joined' }, { merge: true });
+  }
+  await ref.update({ status: accept ? 'accepted' : 'declined', respondedAt: FieldValue.serverTimestamp() });
+  return { accepted: accept, leagueId: data.leagueId, code: data.code };
 });
 
 exports.publishPuzzle = onCall(async (request) => {

@@ -27,10 +27,14 @@ class LeagueInfo {
 
 class LeaguePlayer {
   const LeaguePlayer(
-      {required this.id, required this.name, required this.ready});
+      {required this.id,
+      required this.name,
+      required this.handle,
+      required this.ready});
 
   final String id;
   final String name;
+  final String handle;
   final bool ready;
 
   factory LeaguePlayer.fromDocument(
@@ -39,6 +43,7 @@ class LeaguePlayer {
     return LeaguePlayer(
       id: doc.id,
       name: data['displayName'] as String? ?? 'Player',
+      handle: data['handle'] as String? ?? data['username'] as String? ?? '',
       ready: data['readyStatus'] as bool? ?? false,
     );
   }
@@ -59,6 +64,14 @@ class LeagueResult {
   final bool completed;
 }
 
+class UserSearchResult {
+  const UserSearchResult(
+      {required this.uid, required this.displayName, required this.handle});
+  final String uid;
+  final String displayName;
+  final String handle;
+}
+
 class LeagueService {
   LeagueService._();
 
@@ -67,7 +80,10 @@ class LeagueService {
   final _firestore = FirebaseFirestore.instance;
   final _functions = FirebaseFunctions.instanceFor(region: 'us-central1');
   static const _usernameKey = 'puzzle_league_username';
+  static const _displayNameKey = 'puzzle_league_display_name';
   String? _cachedUsername;
+  String? _cachedDisplayName;
+  String? _cachedHandle;
 
   Future<User> _ensureUser() async {
     final existing = _auth.currentUser;
@@ -103,7 +119,9 @@ class LeagueService {
     }
     final result = await _call('getUserProfile', {});
     final data = Map<String, dynamic>.from(result.data as Map);
-    _cachedUsername = data['username'] as String?;
+    _cachedUsername = data['handle'] as String? ?? data['username'] as String?;
+    _cachedHandle = _cachedUsername;
+    _cachedDisplayName = data['displayName'] as String? ?? _cachedUsername;
     if (_cachedUsername != null && _cachedUsername!.isNotEmpty) {
       await preferences.setString(_usernameKey, _cachedUsername!);
     }
@@ -112,14 +130,83 @@ class LeagueService {
 
   Future<String> saveUsername(String value) async {
     await _ensureUser();
-    final result = await _call('setUsername', {'username': value.trim()});
+    final result = await _call('setProfile', {'displayName': value.trim()});
     final data = Map<String, dynamic>.from(result.data as Map);
-    final username = data['username'] as String;
+    final username = data['handle'] as String;
     _cachedUsername = username;
+    _cachedHandle = username;
+    _cachedDisplayName = data['displayName'] as String? ?? value.trim();
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(_usernameKey, username);
-    await _auth.currentUser?.updateDisplayName(username);
+    await preferences.setString(_displayNameKey, _cachedDisplayName!);
+    await _auth.currentUser?.updateDisplayName(_cachedDisplayName);
     return username;
+  }
+
+  Future<Map<String, String>?> currentProfile() async {
+    await _ensureUser();
+    final result = await _call('getUserProfile', {});
+    final data = Map<String, dynamic>.from(result.data as Map);
+    final handle = data['handle'] as String? ?? data['username'] as String?;
+    if (handle == null || handle.isEmpty) return null;
+    return {
+      'displayName': data['displayName'] as String? ?? handle,
+      'handle': handle,
+    };
+  }
+
+  Future<List<UserSearchResult>> searchUsers(String query) async {
+    final result = await _call('searchUsers', {'query': query});
+    return (result.data as List)
+        .map((raw) {
+          final data = Map<String, dynamic>.from(raw as Map);
+          return UserSearchResult(
+              uid: data['uid'] as String,
+              displayName: data['displayName'] as String,
+              handle: data['handle'] as String);
+        })
+        .toList();
+  }
+
+  Future<void> sendFriendRequest(String targetUid) async {
+    await _call('sendFriendRequest', {'targetUid': targetUid});
+  }
+
+  Future<void> registerFcmToken(String token) async {
+    await _ensureUser();
+    await _call('registerFcmToken', {'token': token});
+  }
+
+  Future<void> respondFriendRequest(String requestId, bool accept) async {
+    await _call('respondFriendRequest',
+        {'requestId': requestId, 'accept': accept});
+  }
+
+  Future<void> sendLeagueInvite(String leagueId, String targetUid) async {
+    await _call('sendLeagueInvite',
+        {'leagueId': leagueId, 'targetUid': targetUid});
+  }
+
+  Stream<List<Map<String, dynamic>>> notifications() {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return const Stream.empty();
+    return _firestore
+        .collection('notifications')
+        .doc(uid)
+        .collection('items')
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snapshot) => snapshot.docs
+            .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+            .toList());
+  }
+
+  Future<bool> respondLeagueInvite(String inviteId, bool accept) async {
+    final result = await _call('respondLeagueInvite',
+        {'inviteId': inviteId, 'accept': accept});
+    final data = Map<String, dynamic>.from(result.data as Map);
+    return data['accepted'] == true;
   }
 
   Future<LeagueInfo> createLeague(

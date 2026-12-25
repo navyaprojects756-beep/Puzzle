@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -10,8 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'firebase_options.dart';
 import 'league_service.dart';
@@ -21,6 +24,7 @@ const _liveBannerAdUnitId = 'ca-app-pub-1576323496454556/9247133655';
 const _liveInterstitialAdUnitId = 'ca-app-pub-1576323496454556/9070592577';
 const _testBannerAdUnitId = 'ca-app-pub-3940256099942544/9214589741';
 const _testInterstitialAdUnitId = 'ca-app-pub-3940256099942544/1033173712';
+final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
 // Live units are enabled for the requested emulator testing. Do not click live ads.
 
@@ -31,6 +35,28 @@ Future<void> main() async {
   await AdService.initializeDeviceAdMode();
   AdService.loadInterstitial();
   runApp(const PuzzleLeagueApp());
+  NotificationService.initialize();
+}
+
+class NotificationService {
+  static Future<void> initialize() async {
+    final messaging = FirebaseMessaging.instance;
+    await messaging.requestPermission(alert: true, badge: true, sound: true);
+    final token = await messaging.getToken();
+    if (token != null) await LeagueService.instance.registerFcmToken(token);
+    messaging.onTokenRefresh.listen(LeagueService.instance.registerFcmToken);
+    FirebaseMessaging.onMessageOpenedApp.listen((_) => _openNotifications());
+    final initialMessage = await messaging.getInitialMessage();
+    if (initialMessage != null) {
+      Future<void>.delayed(const Duration(milliseconds: 500), _openNotifications);
+    }
+  }
+
+  static void _openNotifications() {
+    final navigator = _rootNavigatorKey.currentState;
+    if (navigator == null) return;
+    navigator.push(MaterialPageRoute(builder: (_) => const NotificationsPage()));
+  }
 }
 
 class AdService {
@@ -122,6 +148,7 @@ class PuzzleLeagueApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _rootNavigatorKey,
       title: 'Puzzle League',
       debugShowCheckedModeBanner: false,
       builder: (context, child) => Container(
@@ -263,7 +290,7 @@ class _AppHomePageState extends State<AppHomePage> {
               ),
               const SizedBox(width: 12),
               const Expanded(
-                child: Text('Choose your username',
+                child: Text('Choose your friendly name',
                     style: TextStyle(
                         color: Color(0xff241044),
                         fontSize: 20,
@@ -274,13 +301,13 @@ class _AppHomePageState extends State<AppHomePage> {
           content: TextField(
             controller: controller,
             autofocus: true,
-            maxLength: 10,
+            maxLength: 30,
             textCapitalization: TextCapitalization.none,
             decoration: const InputDecoration(
-              labelText: 'Username',
+              labelText: 'Friendly name',
               hintText: '3–10 letters or numbers',
               helperText: 'This name is shown to other players.',
-              prefixIcon: Icon(Icons.alternate_email_rounded),
+              prefixIcon: Icon(Icons.person_outline_rounded),
               counterText: '',
             ),
           ),
@@ -288,7 +315,7 @@ class _AppHomePageState extends State<AppHomePage> {
             FilledButton(
               onPressed: () async {
                 final value = controller.text.trim();
-                if (!RegExp(r'^[A-Za-z0-9]{3,10}$').hasMatch(value)) {
+                if (value.length < 2 || value.length > 30) {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                       content: Text('Use 3–10 letters or numbers.')));
                   return;
@@ -369,6 +396,14 @@ class _AppHomePageState extends State<AppHomePage> {
                         blurRadius: 1,
                         offset: Offset(0, 2))
                   ])),
+          actions: [
+            IconButton(
+              tooltip: 'Notifications',
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const NotificationsPage())),
+            ),
+          ],
         ),
         body: SafeArea(
           child: Container(
@@ -447,6 +482,91 @@ class _AppHomePageState extends State<AppHomePage> {
           ),
         ),
         bottomNavigationBar: const _BannerAdArea(),
+      ),
+    );
+  }
+}
+
+class NotificationsPage extends StatelessWidget {
+  const NotificationsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Notifications')),
+      body: StreamBuilder<List<Map<String, dynamic>>>(
+        stream: LeagueService.instance.notifications(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Text('Could not load notifications: ${snapshot.error}'));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final items = snapshot.data!;
+          if (items.isEmpty) {
+            return const Center(child: Text('No notifications yet.'));
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final item = items[index];
+              final type = item['type'] as String? ?? '';
+              final payload = Map<String, dynamic>.from(item['payload'] as Map? ?? {});
+              final isFriend = type == 'friend_request';
+              final isInvite = type == 'league_invite';
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(item['title'] as String? ?? 'Notification',
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 5),
+                    Text(item['body'] as String? ?? ''),
+                    if (isFriend) ...[
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        FilledButton(
+                          onPressed: () async {
+                            await LeagueService.instance.respondFriendRequest(
+                                payload['requestId'] as String, true);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Friend request accepted.')));
+                            }
+                          },
+                          child: const Text('Accept'),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: () => LeagueService.instance
+                              .respondFriendRequest(payload['requestId'] as String, false),
+                          child: const Text('Decline'),
+                        ),
+                      ])
+                    ],
+                    if (isInvite) ...[
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        onPressed: () async {
+                          await LeagueService.instance.respondLeagueInvite(
+                              payload['inviteId'] as String, true);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('League joined. Open League Competition to continue.')));
+                          }
+                        },
+                        child: const Text('Accept and join'),
+                      ),
+                    ],
+                  ]),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
@@ -930,6 +1050,103 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
   bool _starting = false;
   bool _navigatedToGame = false;
 
+  Future<void> _shareOnWhatsApp() async {
+    final message =
+        'Join my Puzzle League! Open the app and enter league code ${widget.league.code}.';
+    final uri = Uri.parse('whatsapp://send').replace(
+        queryParameters: <String, String>{'text': message});
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('WhatsApp is not installed.')));
+      }
+    }
+  }
+
+  Future<void> _openInviteDialog() async {
+    final controller = TextEditingController();
+    List<UserSearchResult> users = [];
+    var searching = false;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Invite friends'),
+          content: SizedBox(
+            width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                    labelText: 'Search name or @handle',
+                    suffixIcon: IconButton(
+                        icon: const Icon(Icons.search),
+                        onPressed: () async {
+                          if (controller.text.trim().length < 2) return;
+                          setDialogState(() => searching = true);
+                          try {
+                            users = await LeagueService.instance
+                                .searchUsers(controller.text.trim());
+                          } finally {
+                            if (context.mounted) {
+                              setDialogState(() => searching = false);
+                            }
+                          }
+                        })),
+              ),
+              const SizedBox(height: 12),
+              if (searching) const CircularProgressIndicator(),
+              for (final user in users)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(user.displayName),
+                  subtitle: Text('@${user.handle}'),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      try {
+                        await LeagueService.instance.sendLeagueInvite(
+                            widget.league.id, user.uid);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                              content: Text('League invitation sent.')));
+                        }
+                      } catch (_) {
+                        try {
+                          await LeagueService.instance
+                              .sendFriendRequest(user.uid);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                                content: Text('Friend request sent. Accept it before sending a league invite.')));
+                          }
+                        } catch (error) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('$error')));
+                          }
+                        }
+                      }
+                    },
+                    child: const Text('Invite'),
+                  ),
+                ),
+              if (!searching && controller.text.length >= 2 && users.isEmpty)
+                const Padding(
+                    padding: EdgeInsets.all(12), child: Text('No users found')),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'))
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
   Future<void> _start() async {
     setState(() => _starting = true);
     try {
@@ -1033,6 +1250,24 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                               fontSize: 40,
                               letterSpacing: 8,
                               fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _shareOnWhatsApp,
+                        icon: const Icon(Icons.chat_rounded),
+                        label: const Text('Invite on WhatsApp'),
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white70)),
+                      ),
+                      const SizedBox(height: 6),
+                      OutlinedButton.icon(
+                        onPressed: _openInviteDialog,
+                        icon: const Icon(Icons.person_add_alt_1_rounded),
+                        label: const Text('Invite in the app'),
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white70)),
+                      ),
                     ],
                   ),
                 ),
@@ -1132,10 +1367,20 @@ class _LeagueLobbyPageState extends State<LeagueLobbyPage> {
                                         color: Colors.white)),
                                 const SizedBox(width: 12),
                                 Expanded(
-                                    child: Text(player.name,
+                                    child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(player.name,
                                         style: const TextStyle(
                                             color: Color(0xff32135e),
-                                            fontWeight: FontWeight.w800))),
+                                            fontWeight: FontWeight.w800)),
+                                    if (player.handle.isNotEmpty)
+                                      Text('@${player.handle}',
+                                          style: const TextStyle(
+                                              color: Color(0xff7355a2),
+                                              fontSize: 12)),
+                                  ],
+                                )),
                                 Text(player.ready ? 'Ready' : 'Joined',
                                     style: const TextStyle(
                                         color: Color(0xff7355a2),
@@ -2016,6 +2261,11 @@ class LeagueLeaderboardPage extends StatelessWidget {
                                   style: const TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 16)),
+                              if (player.handle.isNotEmpty)
+                                Text('@${player.handle}',
+                                    style: TextStyle(
+                                        color: scheme.onSurfaceVariant,
+                                        fontSize: 12)),
                               const SizedBox(height: 4),
                               Text(result == null
                                   ? 'Playing / waiting'
