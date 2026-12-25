@@ -49,12 +49,14 @@ class LeagueResult {
       {required this.id,
       required this.timeMs,
       required this.moves,
-      required this.points});
+      required this.points,
+      required this.completed});
 
   final String id;
   final int timeMs;
   final int moves;
   final int points;
+  final bool completed;
 }
 
 class LeagueService {
@@ -200,6 +202,18 @@ class LeagueService {
     });
   }
 
+  Future<void> submitLeagueProgress(
+      {required LeagueInfo league,
+      required int timeMs,
+      required int moves}) async {
+    await _ensureUser();
+    await _call('updateLeagueProgress', {
+      'leagueId': league.id,
+      'timeMs': timeMs,
+      'moves': moves,
+    });
+  }
+
   Stream<List<LeagueResult>> results(String leagueId) {
     return _firestore
         .collection('games')
@@ -215,6 +229,7 @@ class LeagueService {
             timeMs: (data['validatedCompletionTimeMs'] as num?)?.toInt() ?? 0,
             moves: (data['moveCount'] as num?)?.toInt() ?? 0,
             points: (data['pointsAwarded'] as num?)?.toInt() ?? 0,
+            completed: data['completionStatus'] == 'completed',
           );
         }).toList();
         values.sort((a, b) => a.timeMs == b.timeMs

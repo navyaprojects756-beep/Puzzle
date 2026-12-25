@@ -237,6 +237,31 @@ exports.submitLeagueResult = onCall(async (request) => {
   return { accepted: true, pointsAwarded: 10 };
 });
 
+exports.updateLeagueProgress = onCall(async (request) => {
+  const uid = requireUser(request);
+  const leagueId = String(request.data?.leagueId ?? '');
+  const timeMs = Number(request.data?.timeMs);
+  const moves = Number(request.data?.moves);
+  if (!leagueId || !Number.isFinite(timeMs) || !Number.isFinite(moves)) {
+    throw new HttpsError('invalid-argument', 'Progress data is incomplete.');
+  }
+  if (timeMs < 0 || moves < 0) {
+    throw new HttpsError('invalid-argument', 'Progress values cannot be negative.');
+  }
+  const resultRef = db.collection('games').doc(leagueId).collection('results').doc(uid);
+  const existing = await resultRef.get();
+  if (existing.exists && existing.data().completionStatus === 'completed') return { accepted: true };
+  await resultRef.set({
+    completionStatus: 'in_progress',
+    serverReceivedAt: FieldValue.serverTimestamp(),
+    moveCount: Math.floor(moves),
+    validatedCompletionTimeMs: Math.floor(timeMs),
+    validationStatus: 'progress',
+    pointsAwarded: 0,
+  }, { merge: true });
+  return { accepted: true };
+});
+
 exports.publishPuzzle = onCall(async (request) => {
   const uid = await requireAdmin(request);
   const title = String(request.data?.title ?? '').trim();

@@ -27,15 +27,15 @@ const _testInterstitialAdUnitId = 'ca-app-pub-3940256099942544/1033173712';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await MobileAds.instance.initialize();
+  await AdService.initializeDeviceAdMode();
+  AdService.loadInterstitial();
   runApp(const PuzzleLeagueApp());
-  MobileAds.instance.initialize().then((_) async {
-    await AdService.initializeDeviceAdMode();
-    AdService.loadInterstitial();
-  });
 }
 
 class AdService {
   static InterstitialAd? _interstitial;
+  static bool _isLoadingInterstitial = false;
   static bool _isEmulator = true;
 
   static String get bannerAdUnitId =>
@@ -56,37 +56,63 @@ class AdService {
   }
 
   static void loadInterstitial() {
+    if (_isLoadingInterstitial || _interstitial != null) return;
+    _isLoadingInterstitial = true;
     InterstitialAd.load(
       adUnitId: interstitialAdUnitId,
       request: const AdRequest(),
       adLoadCallback: InterstitialAdLoadCallback(
-        onAdLoaded: (ad) => _interstitial = ad,
-        onAdFailedToLoad: (_) => _interstitial = null,
+        onAdLoaded: (ad) {
+          _isLoadingInterstitial = false;
+          _interstitial = ad;
+        },
+        onAdFailedToLoad: (_) {
+          _isLoadingInterstitial = false;
+          _interstitial = null;
+          Future<void>.delayed(const Duration(seconds: 3), loadInterstitial);
+        },
       ),
     );
   }
 
-  static void showInterstitial({VoidCallback? onComplete}) {
+  static Future<void> showInterstitial({VoidCallback? onComplete}) async {
     final ad = _interstitial;
     _interstitial = null;
     if (ad == null) {
       loadInterstitial();
+      for (var i = 0; i < 16 && _interstitial == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      final loadedAd = _interstitial;
+      _interstitial = null;
+      if (loadedAd != null) {
+        return _showLoadedInterstitial(loadedAd, onComplete);
+      }
       onComplete?.call();
       return;
     }
+    return _showLoadedInterstitial(ad, onComplete);
+  }
+
+  static Future<void> _showLoadedInterstitial(
+      InterstitialAd ad, VoidCallback? onComplete) async {
+    final completed = Completer<void>();
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
         loadInterstitial();
         onComplete?.call();
+        completed.complete();
       },
       onAdFailedToShowFullScreenContent: (ad, _) {
         ad.dispose();
         loadInterstitial();
         onComplete?.call();
+        completed.complete();
       },
     );
     ad.show();
+    await completed.future;
   }
 }
 
@@ -587,6 +613,7 @@ class _BannerAdArea extends StatefulWidget {
 
 class _BannerAdAreaState extends State<_BannerAdArea> {
   BannerAd? _banner;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -599,7 +626,10 @@ class _BannerAdAreaState extends State<_BannerAdArea> {
         onAdLoaded: (ad) {
           if (mounted) setState(() => _banner = ad as BannerAd);
         },
-        onAdFailedToLoad: (ad, _) => ad.dispose(),
+        onAdFailedToLoad: (ad, _) {
+          ad.dispose();
+          if (mounted) setState(() => _failed = true);
+        },
       ),
     );
     banner.load();
@@ -618,7 +648,7 @@ class _BannerAdAreaState extends State<_BannerAdArea> {
       alignment: Alignment.center,
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: _banner == null
-          ? const Text('Loading ad...')
+          ? Text(_failed ? 'Ad unavailable' : 'Loading ad...')
           : AdWidget(ad: _banner!),
     );
   }
@@ -1341,6 +1371,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
   final _random = Random();
   Timer? _timer;
   Timer? _countdownTimer;
+  Timer? _progressTimer;
   StreamSubscription<List<LeagueResult>>? _resultSubscription;
   late List<int> _tiles;
   int _moves = 0;
@@ -1370,8 +1401,9 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
         LeagueService.instance.results(widget.league.id).listen((results) {
       final currentUserId = FirebaseAuth.instance.currentUser?.uid;
       final anotherPlayerFinished =
-          results.any((result) => result.id != currentUserId);
+          results.any((result) => result.completed && result.id != currentUserId);
       if (!anotherPlayerFinished || _complete || !mounted) return;
+      _saveProgress();
       _showCompletionFlow('Another player completed the puzzle.');
     });
     final total = widget.league.gridSize * widget.league.gridSize;
@@ -1458,6 +1490,7 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
       _tiles[blank] = _tiles[index];
       _tiles[index] = 0;
       _moves++;
+      _queueProgressSave();
       _complete = _tiles.asMap().entries.every((entry) =>
           entry.value == (entry.key == _tiles.length - 1 ? 0 : entry.key + 1));
       if (_complete) {
@@ -1570,10 +1603,29 @@ class _LeagueGamePageState extends State<LeagueGamePage> {
     }
   }
 
+  void _queueProgressSave() {
+    _progressTimer?.cancel();
+    _progressTimer = Timer(const Duration(milliseconds: 500), _saveProgress);
+  }
+
+  Future<void> _saveProgress() async {
+    if (_complete && _completionFlowStarted) return;
+    try {
+      await LeagueService.instance.submitLeagueProgress(
+        league: widget.league,
+        timeMs: _seconds * 1000,
+        moves: _moves,
+      );
+    } catch (_) {
+      // The next move or completion attempt will retry the progress update.
+    }
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
     _countdownTimer?.cancel();
+    _progressTimer?.cancel();
     _resultSubscription?.cancel();
     super.dispose();
   }
@@ -1892,7 +1944,7 @@ class LeagueLeaderboardPage extends StatelessWidget {
                       ? ar.moves.compareTo(br.moves)
                       : ar.timeMs.compareTo(br.timeMs);
                 });
-              final completedCount = results.length;
+              final completedCount = results.where((result) => result.completed).length;
               return ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 children: [
