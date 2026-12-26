@@ -356,13 +356,19 @@ async function addNotification(uid, type, title, body, payload = {}) {
   });
   const tokenSnapshot = await db.collection('users').doc(uid).collection('fcmTokens').get();
   const tokens = tokenSnapshot.docs.map((doc) => doc.id).filter(Boolean);
+  console.log('notification-token-count', { uid, count: tokens.length });
   if (tokens.length > 0) {
     const data = Object.fromEntries(Object.entries({ type, notificationId: notification.id, ...payload }).map(([key, value]) => [key, String(value)]));
-    await getMessaging().sendEachForMulticast({
+    const sendResult = await getMessaging().sendEachForMulticast({
       tokens,
       notification: { title, body },
       data,
       android: { priority: 'high', notification: { channelId: 'puzzle_league_notifications' } },
+    });
+    console.log('notification-fcm-result', {
+      uid,
+      successCount: sendResult.successCount,
+      failureCount: sendResult.failureCount,
     });
   }
   console.log('notification-created', { uid, type, notificationId: notification.id });
@@ -408,17 +414,39 @@ exports.getPendingNotifications = onCall(async (request) => {
   for (const doc of leagueInvites.docs) {
     const data = doc.data();
     if (data.status !== 'pending') continue;
+    const league = await db.collection('leagues').doc(data.leagueId).get();
+    if (!league.exists || league.data().status !== 'lobby') continue;
+    const leagueData = league.data();
+    const sender = (await db.collection('users').doc(data.senderId).get()).data() || {};
     result.push({
       id: `invite_${doc.id}`,
       type: 'league_invite',
       title: 'League invitation',
-      body: 'A friend invited you to join a Puzzle League.',
-      payload: { inviteId: doc.id, leagueId: data.leagueId },
+      body: `${sender.displayName || sender.handle || 'A friend'} invited you to league ${leagueData.leagueCode}.`,
+      payload: {
+        inviteId: doc.id,
+        leagueId: data.leagueId,
+        leagueCode: leagueData.leagueCode,
+        senderId: data.senderId,
+        senderName: sender.displayName || sender.handle || 'A friend',
+        senderHandle: sender.handle || '',
+      },
       read: false,
+      createdAt: data.createdAt || null,
     });
   }
-  console.log('pending-notifications-result', { uid, count: result.length, ids: result.map((item) => item.id) });
-  return result;
+  // Only the newest active league invitation from each sender is actionable.
+  const latestBySender = new Map();
+  for (const item of result.filter((item) => item.type === 'league_invite')) {
+    const senderId = item.payload?.senderId || item.id;
+    const previous = latestBySender.get(senderId);
+    const currentTime = item.createdAt?.toMillis?.() || 0;
+    const previousTime = previous?.createdAt?.toMillis?.() || 0;
+    if (!previous || currentTime >= previousTime) latestBySender.set(senderId, item);
+  }
+  const filtered = [...latestBySender.values()].map(({ createdAt, ...item }) => item);
+  console.log('pending-notifications-result', { uid, count: filtered.length, ids: filtered.map((item) => item.id) });
+  return result.filter((item) => item.type === 'friend_request').concat(filtered);
 });
 
 exports.searchUsers = onCall(async (request) => {
@@ -483,9 +511,31 @@ exports.sendLeagueInvite = onCall(async (request) => {
   if (!friendship.exists) throw new HttpsError('permission-denied', 'You can invite friends only.');
   const league = await db.collection('leagues').doc(leagueId).get();
   if (!league.exists || league.data().hostUserId !== uid || league.data().status !== 'lobby') throw new HttpsError('failed-precondition', 'Only the host can invite to an open league.');
+  const oldInvites = await db.collection('leagueInvites')
+    .where('senderId', '==', uid)
+    .where('receiverId', '==', targetUid)
+    .where('status', '==', 'pending')
+    .limit(20)
+    .get();
+  const batch = db.batch();
+  for (const oldInvite of oldInvites.docs) {
+    if (oldInvite.id !== `${leagueId}_${targetUid}`) {
+      batch.update(oldInvite.ref, { status: 'superseded', supersededAt: FieldValue.serverTimestamp() });
+    }
+  }
+  if (!oldInvites.empty) await batch.commit();
+  const sender = (await db.collection('users').doc(uid).get()).data() || {};
+  const leagueCode = league.data().leagueCode;
   const inviteRef = db.collection('leagueInvites').doc(`${leagueId}_${targetUid}`);
-  await inviteRef.set({ leagueId, senderId: uid, receiverId: targetUid, status: 'pending', code: league.data().leagueCode, createdAt: FieldValue.serverTimestamp() }, { merge: true });
-  await addNotification(targetUid, 'league_invite', 'League invitation', 'A friend invited you to join a Puzzle League.', { inviteId: inviteRef.id, leagueId });
+  await inviteRef.set({ leagueId, senderId: uid, receiverId: targetUid, status: 'pending', code: leagueCode, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  await addNotification(targetUid, 'league_invite', 'League invitation', `${sender.displayName || sender.handle || 'A friend'} invited you to league ${leagueCode}.`, {
+    inviteId: inviteRef.id,
+    leagueId,
+    leagueCode,
+    senderId: uid,
+    senderName: sender.displayName || sender.handle || 'A friend',
+    senderHandle: sender.handle || '',
+  });
   return { accepted: true };
 });
 

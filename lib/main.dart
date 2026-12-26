@@ -27,6 +27,11 @@ const _testBannerAdUnitId = 'ca-app-pub-3940256099942544/9214589741';
 const _testInterstitialAdUnitId = 'ca-app-pub-3940256099942544/1033173712';
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+}
+
 // Live units are enabled for the requested emulator testing. Do not click live ads.
 
 Future<void> main() async {
@@ -34,29 +39,42 @@ Future<void> main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await MobileAds.instance.initialize();
   await AdService.initializeDeviceAdMode();
+  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   final packageInfo = await PackageInfo.fromPlatform();
   AdService.buildLabel = 'v${packageInfo.version}+${packageInfo.buildNumber}';
   AdService.loadInterstitial();
   runApp(const PuzzleLeagueApp());
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    Future<void>.delayed(const Duration(seconds: 1), () {
-      NotificationService.initialize();
-    });
-  });
+  NotificationService.initialize();
 }
 
 class NotificationService {
   static final gameScreenActive = ValueNotifier<bool>(false);
+  static bool _started = false;
   static Future<void> initialize() async {
-    final messaging = FirebaseMessaging.instance;
-    await messaging.requestPermission(alert: true, badge: true, sound: true);
-    final token = await messaging.getToken();
-    if (token != null) await LeagueService.instance.registerFcmToken(token);
-    messaging.onTokenRefresh.listen(LeagueService.instance.registerFcmToken);
-    FirebaseMessaging.onMessageOpenedApp.listen((_) => _openNotifications());
-    final initialMessage = await messaging.getInitialMessage();
-    if (initialMessage != null) {
-      Future<void>.delayed(const Duration(milliseconds: 500), _openNotifications);
+    if (_started) return;
+    _started = true;
+    try {
+      debugPrint('FCM initialization started');
+      final messaging = FirebaseMessaging.instance;
+      try {
+        await messaging.requestPermission(alert: true, badge: true, sound: true)
+            .timeout(const Duration(seconds: 8));
+      } catch (error) {
+        debugPrint('FCM permission request skipped: $error');
+      }
+      final token = await messaging.getToken()
+          .timeout(const Duration(seconds: 12));
+      debugPrint('FCM token available=${token != null}');
+      if (token != null) await LeagueService.instance.registerFcmToken(token);
+      messaging.onTokenRefresh.listen(LeagueService.instance.registerFcmToken);
+      FirebaseMessaging.onMessageOpenedApp.listen((_) => _openNotifications());
+      final initialMessage = await messaging.getInitialMessage();
+      if (initialMessage != null) {
+        Future<void>.delayed(const Duration(milliseconds: 500), _openNotifications);
+      }
+    } catch (error, stack) {
+      debugPrint('FCM initialization failed: $error');
+      debugPrintStack(stackTrace: stack);
     }
   }
 
