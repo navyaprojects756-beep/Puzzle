@@ -396,7 +396,12 @@ exports.getPendingNotifications = onCall(async (request) => {
       type: 'friend_request',
       title: 'New friend request',
       body: `${sender.displayName || sender.handle || 'A player'} wants to be your friend.`,
-      payload: { requestId: doc.id, senderId: data.senderId },
+      payload: {
+        requestId: doc.id,
+        senderId: data.senderId,
+        senderName: sender.displayName || sender.handle || 'A player',
+        senderHandle: sender.handle || '',
+      },
       read: false,
     });
   }
@@ -445,7 +450,12 @@ exports.sendFriendRequest = onCall(async (request) => {
   const requestRef = db.collection('friendRequests').doc(`${uid}_${targetUid}`);
   await requestRef.set({ senderId: uid, receiverId: targetUid, status: 'pending', createdAt: FieldValue.serverTimestamp() }, { merge: true });
   const sender = (await db.collection('users').doc(uid).get()).data() || {};
-  const notificationId = await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, { requestId: requestRef.id, senderId: uid });
+  const notificationId = await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, {
+    requestId: requestRef.id,
+    senderId: uid,
+    senderName: sender.displayName || sender.handle || 'A player',
+    senderHandle: sender.handle || '',
+  });
   console.log('friend-request-complete', { senderId: uid, targetUid, requestId: requestRef.id, notificationId });
   return { accepted: true };
 });

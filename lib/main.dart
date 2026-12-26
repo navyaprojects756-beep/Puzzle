@@ -216,8 +216,12 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
       barrierDismissible: false,
       builder: (dialogContext) {
         var busy = false;
+        String? errorMessage;
+        final senderName = payload['senderName'] as String?;
+        final senderHandle = payload['senderHandle'] as String?;
         return StatefulBuilder(builder: (context, setDialogState) {
           Future<void> respond(bool accept) async {
+            debugPrint('NOTIFICATION_ACTION start type=$type accept=$accept payload=$payload');
             setDialogState(() => busy = true);
             try {
               if (type == 'friend_request') {
@@ -228,42 +232,86 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
                     payload['inviteId'] as String, accept);
               }
               if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+            } catch (error) {
+              debugPrint('NOTIFICATION_ACTION failed: $error');
+              if (dialogContext.mounted) {
+                setDialogState(() {
+                  busy = false;
+                  errorMessage = 'Could not complete this request. Please try again.';
+                });
+              }
             } finally {
-              if (dialogContext.mounted) setDialogState(() => busy = false);
+              if (dialogContext.mounted && errorMessage == null) {
+                setDialogState(() => busy = false);
+              }
             }
           }
 
-          return AlertDialog(
-            title: Row(children: [
-              const Icon(Icons.notifications_active_outlined),
-              const SizedBox(width: 8),
-              Expanded(child: Text(item['title'] as String? ?? 'Notification')),
-            ]),
-            content: Text(item['body'] as String? ?? ''),
-            actions: [
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        _dismissedDialogIds.add(id);
-                        Navigator.of(dialogContext).pop();
-                      },
-                child: const Text('Close'),
-              ),
-              if (type == 'friend_request' || type == 'league_invite')
-                TextButton(
-                  onPressed: busy ? null : () => respond(false),
-                  child: const Text('Decline'),
-                ),
-              if (type == 'friend_request' || type == 'league_invite')
-                FilledButton(
-                  onPressed: busy ? null : () => respond(true),
-                  child: busy
-                      ? const SizedBox(width: 18, height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2))
-                      : Text(type == 'league_invite' ? 'Accept and join' : 'Accept'),
-                ),
-            ],
+          return Dialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  CircleAvatar(
+                    radius: 25,
+                    backgroundColor: const Color(0xffeadcff),
+                    child: Icon(type == 'friend_request'
+                        ? Icons.person_add_alt_1_rounded
+                        : Icons.mail_rounded),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(
+                    type == 'friend_request' ? 'Friend request' : 'League invitation',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  )),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: busy ? null : () {
+                      _dismissedDialogIds.add(id);
+                      Navigator.of(dialogContext).pop();
+                    },
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
+                if (senderName != null && type == 'friend_request') ...[
+                  const SizedBox(height: 22),
+                  Text(senderName,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+                  if (senderHandle != null && senderHandle.isNotEmpty)
+                    Text('@$senderHandle',
+                        style: const TextStyle(color: Color(0xff6d45b2), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  const Text('wants to be your friend.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 15, color: Color(0xff5c4772))),
+                ] else ...[
+                  const SizedBox(height: 22),
+                  Text(item['body'] as String? ?? '', textAlign: TextAlign.center),
+                ],
+                if (errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Text(errorMessage!, textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.red, fontSize: 13)),
+                ],
+                const SizedBox(height: 22),
+                if (type == 'friend_request' || type == 'league_invite') ...[
+                  SizedBox(width: double.infinity, child: FilledButton(
+                    onPressed: busy ? null : () => respond(true),
+                    child: busy
+                        ? const SizedBox(width: 20, height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : Text(type == 'league_invite' ? 'Accept and join' : 'Accept'),
+                  )),
+                  const SizedBox(height: 8),
+                  SizedBox(width: double.infinity, child: OutlinedButton(
+                    onPressed: busy ? null : () => respond(false),
+                    child: const Text('Decline'),
+                  )),
+                ],
+              ]),
+            ),
           );
         });
       },
