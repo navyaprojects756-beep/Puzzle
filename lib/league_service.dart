@@ -209,11 +209,12 @@ class LeagueService {
             .toList());
   }
 
-  Future<bool> respondLeagueInvite(String inviteId, bool accept) async {
+  Future<LeagueInfo?> respondLeagueInvite(String inviteId, bool accept) async {
     final result = await _call('respondLeagueInvite',
         {'inviteId': inviteId, 'accept': accept});
     final data = Map<String, dynamic>.from(result.data as Map);
-    return data['accepted'] == true;
+    if (data['accepted'] != true) return null;
+    return _leagueFromData(data, fallbackUserId: _auth.currentUser!.uid);
   }
 
   Future<LeagueInfo> createLeague(

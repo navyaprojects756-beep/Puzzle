@@ -224,14 +224,20 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
             debugPrint('NOTIFICATION_ACTION start type=$type accept=$accept payload=$payload');
             setDialogState(() => busy = true);
             try {
+              LeagueInfo? joinedLeague;
               if (type == 'friend_request') {
                 await LeagueService.instance.respondFriendRequest(
                     payload['requestId'] as String, accept);
               } else if (type == 'league_invite') {
-                await LeagueService.instance.respondLeagueInvite(
+                joinedLeague = await LeagueService.instance.respondLeagueInvite(
                     payload['inviteId'] as String, accept);
               }
               if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+              if (joinedLeague != null) {
+                await Future<void>.delayed(const Duration(milliseconds: 150));
+                _rootNavigatorKey.currentState?.push(MaterialPageRoute(
+                    builder: (_) => LeagueLobbyPage(league: joinedLeague!)));
+              }
             } catch (error) {
               debugPrint('NOTIFICATION_ACTION failed: $error');
               if (dialogContext.mounted) {
@@ -262,7 +268,7 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(child: Text(
-                    type == 'friend_request' ? 'Friend request' : 'League invitation',
+                    type == 'friend_request' ? 'Follow request' : 'League invitation',
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
                   )),
                   IconButton(
@@ -283,7 +289,7 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
                     Text('@$senderHandle',
                         style: const TextStyle(color: Color(0xff6d45b2), fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
-                  const Text('wants to be your friend.',
+                  const Text('wants to follow you.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 15, color: Color(0xff5c4772))),
                 ] else ...[
@@ -297,18 +303,44 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
                 ],
                 const SizedBox(height: 22),
                 if (type == 'friend_request' || type == 'league_invite') ...[
-                  SizedBox(width: double.infinity, child: FilledButton(
-                    onPressed: busy ? null : () => respond(true),
-                    child: busy
-                        ? const SizedBox(width: 20, height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : Text(type == 'league_invite' ? 'Accept and join' : 'Accept'),
-                  )),
+                  SizedBox(width: double.infinity, height: 52,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: busy ? null : () {
+                        debugPrint('NOTIFICATION_TAP accept');
+                        respond(true);
+                      },
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: busy ? const Color(0xffb8add1) : const Color(0xff6d57a0),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Center(child: busy
+                            ? const SizedBox(width: 20, height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : Text(type == 'league_invite' ? 'Accept and join' : 'Accept follow',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 8),
-                  SizedBox(width: double.infinity, child: OutlinedButton(
-                    onPressed: busy ? null : () => respond(false),
-                    child: const Text('Decline'),
-                  )),
+                  SizedBox(width: double.infinity, height: 48,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: busy ? null : () {
+                        debugPrint('NOTIFICATION_TAP decline');
+                        respond(false);
+                      },
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: const Color(0xff81769a)),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const Center(child: Text('Decline',
+                            style: TextStyle(color: Color(0xff6d57a0), fontWeight: FontWeight.w700))),
+                      ),
+                    ),
+                  ),
                 ],
               ]),
             ),
@@ -365,63 +397,10 @@ class _NotificationOverlayState extends State<NotificationOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: NotificationService.gameScreenActive,
-      builder: (context, gameActive, _) => Stack(
-        children: [
-          widget.child,
-          if (_popup != null && !gameActive)
-            Positioned(
-              top: 12,
-              left: 16,
-              right: 16,
-              child: Material(
-                elevation: 12,
-                borderRadius: BorderRadius.circular(18),
-                color: Colors.white,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [
-                        const CircleAvatar(
-                            child: Icon(Icons.notifications_active_outlined)),
-                        const SizedBox(width: 10),
-                        Expanded(
-                            child: Text(
-                                _popup!['title'] as String? ?? 'Notification',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold))),
-                        IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setState(() => _popup = null)),
-                      ]),
-                      const SizedBox(height: 4),
-                      Text(_popup!['body'] as String? ?? ''),
-                      if (_popup!['type'] == 'friend_request' ||
-                          _popup!['type'] == 'league_invite') ...[
-                        const SizedBox(height: 8),
-                        Row(children: [
-                          FilledButton(
-                              onPressed: () => _respondToPopup(true),
-                              child: Text(_popup!['type'] == 'league_invite'
-                                  ? 'Accept and join'
-                                  : 'Accept')),
-                          const SizedBox(width: 8),
-                          TextButton(
-                              onPressed: () => _respondToPopup(false),
-                              child: const Text('Decline')),
-                        ]),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
+    // Notifications use the modal route created by _showPendingDialog. Keep
+    // this wrapper transparent so it cannot sit above the dialog and consume
+    // its pointer events.
+    return widget.child;
   }
 }
 
@@ -982,7 +961,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           },
                           child: _processing.contains(item['id'])
                               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Text('Accept'),
+                              : const Text('Accept follow'),
                         ),
                         const SizedBox(width: 8),
                         TextButton(
@@ -1005,11 +984,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             ? null
                             : () async {
                           setState(() => _processing.add(item['id'] as String));
-                          await LeagueService.instance.respondLeagueInvite(
+                          final joinedLeague = await LeagueService.instance.respondLeagueInvite(
                               payload['inviteId'] as String, true);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('League joined. Open League Competition to continue.')));
+                          if (context.mounted && joinedLeague != null) {
+                            Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => LeagueLobbyPage(league: joinedLeague)));
                           }
                           if (mounted) setState(() => _processing.remove(item['id'] as String));
                         },
@@ -2730,14 +2709,16 @@ class LeagueLeaderboardPage extends StatelessWidget {
                 });
               final completedCount = results.where((result) => result.completed).length;
               return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(22),
+                    padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                          colors: [scheme.primary, scheme.tertiary]),
-                      borderRadius: BorderRadius.circular(28),
+                      gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xff30106b), Color(0xff8f25f5), Color(0xffd52cff)]),
+                      borderRadius: BorderRadius.circular(30),
                       boxShadow: const [
                         BoxShadow(
                             color: Color(0x33000000),
@@ -2748,9 +2729,25 @@ class LeagueLeaderboardPage extends StatelessWidget {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('$completedCount of ${players.length} completed',
-                              style: TextStyle(
-                                  color: scheme.onPrimary, fontSize: 16)),
+                          Row(children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                  color: Colors.white.withAlpha(35),
+                                  borderRadius: BorderRadius.circular(15)),
+                              child: const Icon(Icons.emoji_events_rounded,
+                                  color: Colors.white, size: 26),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(child: Text('LEAGUE RESULTS',
+                                style: TextStyle(color: Colors.white70,
+                                    fontSize: 12, fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.2))),
+                            Text('$completedCount/${players.length}',
+                                style: const TextStyle(color: Colors.white,
+                                    fontSize: 16, fontWeight: FontWeight.w800)),
+                          ]),
+                          const SizedBox(height: 16),
                           const SizedBox(height: 6),
                           Text('Leaderboard',
                               style: TextStyle(
@@ -2761,6 +2758,14 @@ class LeagueLeaderboardPage extends StatelessWidget {
                           Text('Fastest time wins • moves break ties',
                               style: TextStyle(
                                   color: scheme.onPrimary.withAlpha(220))),
+                          const SizedBox(height: 14),
+                          Row(children: [
+                            _LeaderboardChip(icon: Icons.people_alt_rounded,
+                                text: '${players.length} players'),
+                            const SizedBox(width: 8),
+                            _LeaderboardChip(icon: Icons.check_circle_rounded,
+                                text: '$completedCount completed'),
+                          ]),
                         ]),
                   ),
                   const SizedBox(height: 18),
@@ -2768,10 +2773,7 @@ class LeagueLeaderboardPage extends StatelessWidget {
                     final index = entry.key;
                     final player = entry.value;
                     final result = resultById[player.id];
-                    final rank = result == null
-                        ? null
-                        : results.indexWhere((item) => item.id == result.id) +
-                            1;
+                    final rank = result == null ? null : index + 1;
                     final medalColor = index == 0
                         ? Colors.amber
                         : index == 1
@@ -2781,10 +2783,17 @@ class LeagueLeaderboardPage extends StatelessWidget {
                                 : scheme.primaryContainer;
                     return Container(
                       margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
                       decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(20)),
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                              color: index == 0 ? const Color(0xffffc107) : const Color(0xffeadff5),
+                              width: index == 0 ? 1.5 : 1),
+                          boxShadow: const [
+                            BoxShadow(color: Color(0x12000000), blurRadius: 10,
+                                offset: Offset(0, 4))
+                          ]),
                       child: Row(children: [
                         CircleAvatar(
                             backgroundColor: medalColor,
@@ -2798,7 +2807,8 @@ class LeagueLeaderboardPage extends StatelessWidget {
                                 children: [
                               Text(player.name,
                                   style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
+                                      color: const Color(0xff241044),
+                                      fontWeight: FontWeight.w900,
                                       fontSize: 16)),
                               if (player.handle.isNotEmpty)
                                 Text('@${player.handle}',
@@ -2831,6 +2841,30 @@ class LeagueLeaderboardPage extends StatelessWidget {
         },
       ),
       bottomNavigationBar: const _BannerAdArea(),
+    );
+  }
+}
+
+class _LeaderboardChip extends StatelessWidget {
+  const _LeaderboardChip({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.white.withAlpha(35),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: Colors.white, size: 15),
+        const SizedBox(width: 5),
+        Text(text, style: const TextStyle(color: Colors.white,
+            fontSize: 11, fontWeight: FontWeight.w700)),
+      ]),
     );
   }
 }

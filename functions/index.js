@@ -394,8 +394,8 @@ exports.getPendingNotifications = onCall(async (request) => {
     result.push({
       id: `friend_${doc.id}`,
       type: 'friend_request',
-      title: 'New friend request',
-      body: `${sender.displayName || sender.handle || 'A player'} wants to be your friend.`,
+      title: 'New follow request',
+      body: `${sender.displayName || sender.handle || 'A player'} wants to follow you.`,
       payload: {
         requestId: doc.id,
         senderId: data.senderId,
@@ -450,7 +450,7 @@ exports.sendFriendRequest = onCall(async (request) => {
   const requestRef = db.collection('friendRequests').doc(`${uid}_${targetUid}`);
   await requestRef.set({ senderId: uid, receiverId: targetUid, status: 'pending', createdAt: FieldValue.serverTimestamp() }, { merge: true });
   const sender = (await db.collection('users').doc(uid).get()).data() || {};
-  const notificationId = await addNotification(targetUid, 'friend_request', 'New friend request', `${sender.displayName || sender.handle} wants to be your friend.`, {
+  const notificationId = await addNotification(targetUid, 'friend_request', 'New follow request', `${sender.displayName || sender.handle} wants to follow you.`, {
     requestId: requestRef.id,
     senderId: uid,
     senderName: sender.displayName || sender.handle || 'A player',
@@ -505,7 +505,18 @@ exports.respondLeagueInvite = onCall(async (request) => {
     await leagueRef.collection('players').doc(uid).set({ displayName: profile.displayName || profile.handle, handle: profile.handle, username: profile.handle, joinedAt: FieldValue.serverTimestamp(), readyStatus: false, participationStatus: 'joined' }, { merge: true });
   }
   await ref.update({ status: accept ? 'accepted' : 'declined', respondedAt: FieldValue.serverTimestamp() });
-  return { accepted: accept, leagueId: data.leagueId, code: data.code };
+  return {
+    accepted: accept,
+    leagueId: data.leagueId,
+    code: data.code,
+    ...(accept && league.exists ? {
+      hostUserId: league.data().hostUserId,
+      gridSize: league.data().gridSize,
+      pointsSchedule: league.data().pointsSchedule,
+      puzzleId: league.data().puzzleId || null,
+      storagePath: league.data().storagePath || null,
+    } : {}),
+  };
 });
 
 exports.publishPuzzle = onCall(async (request) => {
